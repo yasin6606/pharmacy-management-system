@@ -65,7 +65,7 @@ API → external Titak / insurer / POS (untrusted networks)
 
 1. Strong unique `JWT_SECRET` and `POSTGRES_PASSWORD`
 2. Set `CORS_ORIGIN` to exact browser origin(s)
-3. `TYPEORM_SYNCHRONIZE=false` after bootstrap; run migrations including `EmployeeIsActive`
+3. `TYPEORM_SYNCHRONIZE=false`; migrations run at backend startup
 4. Terminate TLS at the edge; keep 5432/6379 private
 5. Disable (`isActive=false`) or delete staff who leave — sessions are closed
 6. Prefer ≥8 character staff passwords with letters and numbers

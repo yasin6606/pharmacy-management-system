@@ -71,4 +71,12 @@ describe('rateLimit middleware', () => {
         expect((lastArg as AppError).statusCode).toBe(429);
         expect((lastArg as AppError).message).toBe('blocked');
     });
+
+    it('counts limiters with different prefixes separately', async () => {
+        const login = rateLimit({windowMs: 60_000, max: 1, store, prefix: 'login:'});
+        const setup = rateLimit({windowMs: 60_000, max: 1, store, prefix: 'setup:'});
+        await login(mockReq() as Request, {} as Response, next);
+        await setup(mockReq() as Request, {} as Response, next);
+        next.mock.calls.forEach(([arg]) => expect(arg).toBeUndefined());
+    });
 });

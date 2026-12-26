@@ -1,6 +1,6 @@
 'use client';
 import {useCallback, useEffect, useState} from 'react';
-import {useTranslations} from 'next-intl';
+import {useLocale, useTranslations} from 'next-intl';
 import {useRouter} from '@/navigation';
 import {useRole} from '@/hooks/useRole';
 import {Drug, PaginatedResponse} from '@/types';
@@ -12,6 +12,7 @@ import {Input} from '@/components/ui/Input';
 import {Spinner} from '@/components/ui/Spinner';
 import {Plus, Eye, Package, BarChart3, Search, Trash2, Pencil} from 'lucide-react';
 import {DrugForm} from '@/components/forms/DrugForm';
+import {formatDate} from '@/lib/date';
 import {useApi} from '@/hooks/useAPI';
 import {Pagination} from '@/components/ui/Pagination';
 
@@ -21,6 +22,7 @@ export interface DrugWithStock extends Drug {
 
 export default function InventoryPage() {
     const t = useTranslations('inventory');
+    const locale = useLocale() as 'fa' | 'en';
     const commonT = useTranslations('common');
     const router = useRouter();
     const {canAdjustStock, isManager} = useRole();
@@ -45,6 +47,12 @@ export default function InventoryPage() {
             const data = await get<PaginatedResponse<DrugWithStock>>('/inventory/drugs', {
                 params: {page: currentPage, limit, search: q || undefined},
             });
+
+            // The last row of the last page was deleted: step back instead of showing "no drugs"
+            if (data && data.items.length === 0 && currentPage > 1) {
+                await fetchDrugs(currentPage - 1, q);
+                return;
+            }
 
             if (data) {
                 setDrugs(data.items || []);
@@ -160,7 +168,7 @@ export default function InventoryPage() {
                                                     </span>
                                                 </TableCell>
                                                 <TableCell>
-                                                    {new Date(drug.enteringDate).toLocaleDateString()}
+                                                    {formatDate(drug.enteringDate, locale)}
                                                 </TableCell>
                                                 <TableCell>
                                                     <div className="flex gap-1">

@@ -9,13 +9,14 @@ import {Input} from '@/components/ui/Input';
 import {Button} from '@/components/ui/Button';
 import {Select} from '@/components/ui/Select';
 import {useApi} from '@/hooks/useAPI';
-import {Drug, PaginatedResponse} from '@/types';
+import {Drug} from '@/types';
+import {fetchAllPages} from '@/lib/fetchAllPages';
 import {Spinner} from '@/components/ui/Spinner';
 
 const lossReportSchema = z.object({
-    drugId: z.string().uuid('Please select a drug'),
-    quantity: z.number().int().positive('Quantity must be positive'),
-    reason: z.string().min(1, 'Reason is required'),
+    drugId: z.string().uuid(),
+    quantity: z.number().int().positive(),
+    reason: z.string().min(1),
 });
 
 type LossReportFormData = z.infer<typeof lossReportSchema>;
@@ -28,12 +29,11 @@ interface LossReportFormProps {
 export function LossReportForm({onSuccess, onCancel}: LossReportFormProps) {
     const t = useTranslations('lossReports');
     const commonT = useTranslations('common');
+    const v = useTranslations('validation');
     const {user} = useAuth();
     const [submitting, setSubmitting] = useState(false);
-    const [error, setError] = useState<string | null>(null);
     const [drugs, setDrugs] = useState<Drug[]>([]);
     const [loadingDrugs, setLoadingDrugs] = useState(true);
-    const limit = 5000;
 
     const {get, post} = useApi();
 
@@ -48,34 +48,24 @@ export function LossReportForm({onSuccess, onCancel}: LossReportFormProps) {
     });
 
     useEffect(() => {
-        const fetchDrugs = async (currentPage: number = 1) => {
-            try {
-                const params = {page: currentPage, limit};
-                const data = await get<PaginatedResponse<Drug>>('/inventory/drugs', {params});
-                if (data) setDrugs(data.items);
-            } catch {
-                setError(commonT('error'));
-            } finally {
-                setLoadingDrugs(false);
-            }
-        };
-        fetchDrugs();
-    }, [commonT]);
+        fetchAllPages<Drug>(get, '/inventory/drugs')
+            .then((items) => items && setDrugs(items))
+            .finally(() => setLoadingDrugs(false));
+    }, [get]);
 
     const onSubmit = async (data: LossReportFormData) => {
         setSubmitting(true);
-        setError(null);
         try {
-            await post('/loss-reports', {
+            const result = await post('/loss-reports', {
                 ...data,
                 reportedById: user?.id,
                 branchId: user?.currentBranchId,
                 quantity: Number(data.quantity),   // ensure number
             });
+            // On failure useApi has shown the reason; keep the form open with its values
+            if (result === undefined) return;
             reset();
             onSuccess();
-        } catch (err: any) {
-            setError(err.response?.data?.message || commonT('error'));
         } finally {
             setSubmitting(false);
         }
@@ -93,17 +83,11 @@ export function LossReportForm({onSuccess, onCancel}: LossReportFormProps) {
 
     return (
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-            {error && (
-                <div className="bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 p-3 rounded-md text-sm">
-                    {error}
-                </div>
-            )}
-
             <Select
                 label={t('selectDrug')}
                 options={drugOptions}
                 {...register('drugId')}
-                error={errors.drugId?.message}
+                error={errors.drugId && v('selectOption')}
             />
 
             <Input
@@ -111,13 +95,13 @@ export function LossReportForm({onSuccess, onCancel}: LossReportFormProps) {
                 type="number"
                 min={1}
                 {...register('quantity', {valueAsNumber: true})}
-                error={errors.quantity?.message}
+                error={errors.quantity && v('positiveWhole')}
             />
 
             <Input
                 label={t('reason')}
                 {...register('reason')}
-                error={errors.reason?.message}
+                error={errors.reason && v('required')}
                 placeholder={t('reasonPlaceholder')}
             />
 

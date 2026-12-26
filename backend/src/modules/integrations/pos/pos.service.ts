@@ -28,10 +28,10 @@ export class PosService {
      */
     async initiate(amount: number, terminalId?: string) {
         this.purgeExpired();
-        if (!Number.isFinite(amount) || amount <= 0) {
+        const rounded = Math.round(amount);
+        if (!Number.isFinite(rounded) || rounded <= 0) {
             throw new AppError('POS amount must be a positive number (IRR)', 400);
         }
-        const rounded = Math.round(amount);
         const terminal =
             (terminalId || (await this.settings.getIntegration('pos_terminal_id')) || 'DEFAULT').trim();
 
@@ -71,9 +71,10 @@ export class PosService {
 
         const session = sessions.get(referenceCode);
         if (!session) {
-            // Still allow adapter status check for external refs
-            const remote = await this.adapter.checkStatus(referenceCode);
-            return remote;
+            // Distinct code: retrying cannot help, the cashier has to check the terminal slip
+            throw new AppError('This card payment is no longer known to the server', 404, {
+                code: 'POS_SESSION_NOT_FOUND',
+            });
         }
 
         if (approved) {

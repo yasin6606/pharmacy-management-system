@@ -26,6 +26,7 @@ import {CashShift} from '../../modules/shifts/entities/CashShift';
 import {AuditLog} from '../../modules/audit/entities/AuditLog';
 import {DrugInteraction} from '../../modules/clinical/entities/DrugInteraction';
 import {NotificationOutbox} from '../../modules/notifications/entities/NotificationOutbox';
+import {migrations} from '../../migrations';
 
 export default new DataSource({
     type: 'postgres',
@@ -58,6 +59,6 @@ export default new DataSource({
         DrugInteraction,
         NotificationOutbox,
     ],
-    migrations: ['src/migrations/*.{ts,js}'],
+    migrations,
     subscribers: [],
 });

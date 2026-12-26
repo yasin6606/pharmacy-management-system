@@ -25,4 +25,10 @@ export class AuthController {
     const employee = await this.authService.getProfile(req.user.userId);
     res.json({ success: true, data: employee });
   });
+
+  changePassword = asyncHandler(async (req: Request, res: Response) => {
+    const { currentPassword, newPassword } = req.body;
+    await this.authService.changePassword(req.user.userId, req.user.sessionId, currentPassword, newPassword);
+    res.json({ success: true, data: { passwordChanged: true }, message: 'Password changed' });
+  });
 }

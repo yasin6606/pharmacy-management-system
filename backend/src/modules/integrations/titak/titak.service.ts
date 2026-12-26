@@ -54,10 +54,11 @@ export class TitakService {
                 timeout: 15000,
             });
             const payload = response.data;
-            newPrice = Number(
-                payload?.price ?? payload?.data?.price ?? payload?.sellingPrice ?? payload?.amount
+            // Whole rials; a blank or zero price must never overwrite real prices
+            newPrice = Math.round(
+                Number(payload?.price ?? payload?.data?.price ?? payload?.sellingPrice ?? payload?.amount)
             );
-            if (!Number.isFinite(newPrice) || newPrice < 0) {
+            if (!Number.isFinite(newPrice) || newPrice <= 0) {
                 throw new AppError('Titak response did not include a valid price', 502);
             }
         } catch (err: any) {
@@ -67,15 +68,19 @@ export class TitakService {
                 err?.response?.data?.message ||
                 err?.message ||
                 'Failed to reach Titak price API';
-            throw new AppError(
-                `Titak price update failed${status ? ` (${status})` : ''}: ${msg}`,
-                status && status >= 400 && status < 600 ? status : 502
-            );
+            // Always 502: passing on Titak's 401 would sign the user out of this app
+            throw new AppError(`Titak price update failed${status ? ` (${status})` : ''}: ${msg}`, 502);
         }
 
         await AppDataSource.transaction(async (manager) => {
-            drug.lastPriceUpdateDate = new Date();
-            await manager.save(drug);
+            await manager.update(Drug, {id: drugId}, {lastPriceUpdateDate: new Date()});
+            // Lock in id order, as sales do, so the bulk update cannot deadlock with them
+            await manager.find(DrugBatch, {
+                select: {id: true},
+                where: {drugId},
+                order: {id: 'ASC'},
+                lock: {mode: 'pessimistic_write'},
+            });
             await manager.update(DrugBatch, {drugId}, {sellingPrice: newPrice});
         });
 

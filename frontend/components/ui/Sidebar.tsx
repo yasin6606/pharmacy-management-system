@@ -25,6 +25,8 @@ import {ThemeToggle} from './ThemeToggle';
 import {LanguageSwitcher} from './LanguageSwitcher';
 import {useState} from 'react';
 import {Button} from './Button';
+import {Modal} from './Modal';
+import {useSalesTabs} from '@/context/SalesTabsContext';
 
 const navItems = [
     {
@@ -42,7 +44,7 @@ const navItems = [
         roles: ['junior', 'senior', 'manager', 'accountant'],
     },
     {href: '/customers', labelKey: 'customers', icon: UserRound, roles: ['junior', 'senior', 'manager', 'accountant']},
-    {href: '/operations', labelKey: 'operations', icon: Wrench, roles: ['senior', 'manager', 'accountant']},
+    {href: '/operations', labelKey: 'operations', icon: Wrench, roles: ['junior', 'senior', 'manager', 'accountant']},
     {href: '/credits', labelKey: 'credits', icon: CreditCard, roles: ['manager', 'accountant']},
     {href: '/reports', labelKey: 'reports', icon: BarChart, roles: ['manager', 'accountant']},
     {href: '/employees', labelKey: 'employees', icon: Users, roles: ['manager']},
@@ -53,7 +55,7 @@ const navItems = [
         icon: AlertTriangle,
         roles: ['junior', 'senior', 'manager', 'accountant'],
     },
-    {href: '/settings', labelKey: 'settings', icon: Settings, roles: ['manager', 'accountant']},
+    {href: '/settings', labelKey: 'settings', icon: Settings, roles: ['junior', 'senior', 'manager', 'accountant']},
 ];
 
 export function Sidebar() {
@@ -62,7 +64,10 @@ export function Sidebar() {
     const authT = useTranslations('auth');
     const pathname = usePathname();
     const {user, logout} = useAuth();
+    const commonT = useTranslations('common');
+    const {hasUnfinishedPayment} = useSalesTabs();
     const [mobileOpen, setMobileOpen] = useState(false);
+    const [confirmLogout, setConfirmLogout] = useState(false);
 
     const filteredItems = navItems.filter((item) => item.roles.includes(user?.role || ''));
 
@@ -78,7 +83,7 @@ export function Sidebar() {
                             Pharmacy MS
                         </h1>
                         <p className="text-[11px] text-[var(--color-muted-foreground)] truncate">
-                            Multi-branch operations
+                            {t('tagline')}
                         </p>
                     </div>
                 </div>
@@ -122,7 +127,7 @@ export function Sidebar() {
                 </div>
                 <button
                     type="button"
-                    onClick={logout}
+                    onClick={() => (hasUnfinishedPayment ? setConfirmLogout(true) : logout())}
                     className="flex items-center gap-3 w-full px-3 py-2 text-xs sm:text-sm rounded-xl text-[var(--color-destructive)] hover:bg-[var(--color-secondary)] transition-colors"
                 >
                     <LogOut className="h-4 w-4 flex-shrink-0" aria-hidden />
@@ -137,9 +142,9 @@ export function Sidebar() {
             <Button
                 variant="outline"
                 size="icon"
-                className="fixed top-3 start-3 z-50 md:hidden glass-strong"
+                className="fixed top-3 start-3 z-[60] md:hidden glass-strong"
                 onClick={() => setMobileOpen(!mobileOpen)}
-                aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
+                aria-label={mobileOpen ? t('closeMenu') : t('openMenu')}
                 aria-expanded={mobileOpen}
             >
                 {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
@@ -159,13 +164,25 @@ export function Sidebar() {
 
             <aside
                 className={cn(
-                    'fixed top-0 start-0 z-50 h-screen w-64 max-w-[85vw] glass-strong border-e border-[var(--color-border)] flex-col transition-transform duration-300 ease-in-out md:hidden',
-                    mobileOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'
+                    'fixed top-0 start-0 z-50 h-screen w-64 max-w-[85vw] glass-strong border-e border-[var(--color-border)] flex flex-col pt-14 transition-transform duration-300 ease-in-out md:hidden',
+                    mobileOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full rtl:translate-x-full'
                 )}
                 aria-hidden={!mobileOpen}
             >
                 {sidebarContent}
             </aside>
+
+            <Modal open={confirmLogout} onClose={() => setConfirmLogout(false)} title={authT('logout')}>
+                <p className="text-sm">{authT('logoutUnfinishedPayment')}</p>
+                <div className="flex justify-end gap-2 pt-4">
+                    <Button variant="outline" onClick={() => setConfirmLogout(false)}>
+                        {commonT('cancel')}
+                    </Button>
+                    <Button variant="danger" onClick={logout}>
+                        {authT('logoutAnyway')}
+                    </Button>
+                </div>
+            </Modal>
         </>
     );
 }

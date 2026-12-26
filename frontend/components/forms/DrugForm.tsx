@@ -8,12 +8,13 @@ import {Input} from '@/components/ui/Input';
 import {Button} from '@/components/ui/Button';
 import {apiPost, apiPut} from '@/lib/api';
 import {Drug} from '@/types';
+import {localDateString} from '@/lib/date';
 
 const drugSchema = z.object({
-    name: z.string().min(1, 'Drug name is required'),
+    name: z.string().min(1),
     brand: z.string().optional(),
-    company: z.string().min(1, 'Company is required'),
-    enteringDate: z.string().min(1, 'Entering date is required'),
+    company: z.string().min(1),
+    enteringDate: z.string().min(1),
     titakCode: z.string().optional(),
     insuranceEligible: z.boolean().optional(),
     insuranceCode: z.string().optional(),
@@ -30,6 +31,7 @@ interface DrugFormProps {
 export function DrugForm({drug, onSuccess, onCancel}: DrugFormProps) {
     const t = useTranslations('inventory');
     const commonT = useTranslations('common');
+    const v = useTranslations('validation');
     const msgT = useTranslations('messages');
 
     const [submitting, setSubmitting] = useState(false);
@@ -58,7 +60,7 @@ export function DrugForm({drug, onSuccess, onCancel}: DrugFormProps) {
                   name: '',
                   brand: '',
                   company: '',
-                  enteringDate: new Date().toISOString().split('T')[0],
+                  enteringDate: localDateString(),
                   titakCode: '',
                   insuranceEligible: false,
                   insuranceCode: '',
@@ -112,23 +114,23 @@ export function DrugForm({drug, onSuccess, onCancel}: DrugFormProps) {
                 </div>
             )}
 
-            <Input label={t('drugName')} {...register('name')} error={errors.name?.message} />
-            <Input label={t('brand')} {...register('brand')} error={errors.brand?.message} />
-            <Input label={t('company')} {...register('company')} error={errors.company?.message} />
+            <Input label={t('drugName')} {...register('name')} error={errors.name && v('required')} />
+            <Input label={t('brand')} {...register('brand')} error={errors.brand && v('invalid')} />
+            <Input label={t('company')} {...register('company')} error={errors.company && v('required')} />
             <Input
                 label={t('enteringDate')}
                 type="date"
                 {...register('enteringDate')}
-                error={errors.enteringDate?.message}
+                error={errors.enteringDate && v('required')}
             />
 
             <Input
-                label="Titak code"
+                label={t('titakCode')}
                 {...register('titakCode')}
-                error={errors.titakCode?.message}
+                error={errors.titakCode && v('invalid')}
             />
             <p className="text-xs text-[var(--color-muted-foreground)] -mt-2">
-                External ID used by Titak price API. Required for Update price.
+                {t('titakCodeHint')}
             </p>
 
             <div className="flex items-center gap-2">
@@ -140,17 +142,17 @@ export function DrugForm({drug, onSuccess, onCancel}: DrugFormProps) {
                     onChange={(e) => setValue('insuranceEligible', e.target.checked)}
                 />
                 <label htmlFor="insuranceEligible" className="text-sm font-medium">
-                    Insurance eligible
+                    {t('insuranceEligible')}
                 </label>
             </div>
             <p className="text-xs text-[var(--color-muted-foreground)] -mt-2">
-                If unchecked, this drug is never covered by social insurance — patient pays 100%.
+                {t('insuranceEligibleHint')}
             </p>
 
             <Input
-                label="Insurance formulary code"
+                label={t('insuranceCode')}
                 {...register('insuranceCode')}
-                error={errors.insuranceCode?.message}
+                error={errors.insuranceCode && v('invalid')}
             />
 
             <div className="flex justify-end gap-2 pt-2">

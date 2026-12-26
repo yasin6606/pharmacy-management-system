@@ -3,14 +3,13 @@ import {AppDataSource} from '../src/core/config/database';
 import {AppError} from '../src/core/errors/AppError';
 
 jest.mock('../src/core/config/database', () => ({
-    AppDataSource: {getRepository: jest.fn()},
+    AppDataSource: {getRepository: jest.fn(), transaction: jest.fn()},
 }));
 
 describe('EmployeesService', () => {
     let service: EmployeesService;
     let employeeRepo: any;
-    let branchRepo: any;
-    let historyRepo: any;
+    let manager: any;
     let sessionRepo: any;
 
     beforeEach(() => {
@@ -22,25 +21,19 @@ describe('EmployeesService', () => {
             delete: jest.fn(),
             createQueryBuilder: jest.fn(),
         };
-        branchRepo = {findOneBy: jest.fn()};
-        historyRepo = {save: jest.fn()};
-        const qb = {
-            update: jest.fn().mockReturnThis(),
-            set: jest.fn().mockReturnThis(),
-            where: jest.fn().mockReturnThis(),
-            andWhere: jest.fn().mockReturnThis(),
-            execute: jest.fn().mockResolvedValue({affected: 1}),
-        };
-        sessionRepo = {
-            find: jest.fn(),
-            createQueryBuilder: jest.fn(() => qb),
+        sessionRepo = {find: jest.fn()};
+        manager = {
+            getRepository: () => employeeRepo,
+            find: jest.fn(async () => [{id: 'boss'}]), // active managers
+            findOne: jest.fn(async () => ({id: 'e1', passwordHash: 'h'})),
+            update: jest.fn(),
+            delete: jest.fn(async () => ({affected: 1})),
         };
 
         (AppDataSource.getRepository as jest.Mock)
             .mockReturnValueOnce(employeeRepo)
-            .mockReturnValueOnce(branchRepo)
-            .mockReturnValueOnce(historyRepo)
             .mockReturnValueOnce(sessionRepo);
+        (AppDataSource.transaction as jest.Mock).mockImplementation((fn) => fn(manager));
 
         service = new EmployeesService();
     });
@@ -78,7 +71,40 @@ describe('EmployeesService', () => {
     });
 
     it('delete 404 when not found', async () => {
-        employeeRepo.delete.mockResolvedValue({affected: 0});
+        manager.delete.mockResolvedValue({affected: 0});
         await expect(service.delete('x')).rejects.toBeInstanceOf(AppError);
     });
+
+    it('delete keeps staff with history and suggests deactivation', async () => {
+        manager.delete.mockRejectedValue(Object.assign(new Error('fk'), {code: '23503'}));
+        await expect(service.delete('e1')).rejects.toMatchObject({
+            statusCode: 409,
+            message: expect.stringContaining('Deactivate'),
+        });
+    });
+
+    it('update keeps the branch and normalises the email', async () => {
+        employeeRepo.findOne
+            .mockResolvedValueOnce({id: 'e1', role: 'junior', currentBranchId: 'b1'})
+            .mockResolvedValueOnce(null);
+        await service.update('e1', {email: ' JR@X.io ', currentBranchId: 'b1'});
+        const saved = employeeRepo.save.mock.calls[0][0];
+        expect(saved).toMatchObject({email: 'jr@x.io', currentBranchId: 'b1'});
+        expect(saved).not.toHaveProperty('currentBranch');
+    });
+
+    it('protects the last manager whatever the case of the id', async () => {
+        employeeRepo.findOne.mockResolvedValue({id: 'boss', role: 'manager'});
+        await expect(service.update('BOSS', {isActive: false})).rejects.toMatchObject({statusCode: 409});
+        await expect(service.delete('BOSS')).rejects.toMatchObject({statusCode: 409});
+    });
+
+    it.each([[{role: 'junior' as any}], [{isActive: false}]])(
+        'the last active manager cannot be changed to %p',
+        async (change) => {
+            employeeRepo.findOne.mockResolvedValue({id: 'boss', role: 'manager'});
+            await expect(service.update('boss', change)).rejects.toMatchObject({statusCode: 409});
+            expect(employeeRepo.save).not.toHaveBeenCalled();
+        }
+    );
 });

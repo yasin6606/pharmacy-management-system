@@ -6,7 +6,7 @@ export class Settings {
     key: string;
 
     @Column('decimal', {
-        precision: 10,
+        precision: 15,
         scale: 2,
         transformer: {from: (v: string) => parseFloat(v), to: (v: number) => v}
     })

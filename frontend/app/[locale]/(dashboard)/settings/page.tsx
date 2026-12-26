@@ -1,6 +1,6 @@
 'use client';
 import {useState, useEffect} from 'react';
-import {useTranslations} from 'next-intl';
+import {useLocale, useTranslations} from 'next-intl';
 import {useAuth} from '@/context/AuthContext';
 import {useApi} from '@/hooks/useAPI';
 import {Button} from '@/components/ui/Button';
@@ -9,21 +9,13 @@ import {Input} from '@/components/ui/Input';
 import {useForm} from 'react-hook-form';
 import {zodResolver} from '@hookform/resolvers/zod';
 import {z} from 'zod';
-import {Branch, PaginatedResponse} from '@/types';
+import {Branch} from '@/types';
+import {apiPut} from '@/lib/api';
+import {fetchAllPages} from '@/lib/fetchAllPages';
+import {isValidPassword} from '@/lib/passwordPolicy';
 import {Spinner} from '@/components/ui/Spinner';
 import {Switch} from '@/components/ui/Switch';
 import {formatIRR} from '@/lib/currency';
-
-const passwordSchema = z
-    .object({
-        currentPassword: z.string().min(6),
-        newPassword: z.string().min(6),
-        confirmPassword: z.string().min(6),
-    })
-    .refine((data) => data.newPassword === data.confirmPassword, {
-        message: 'Passwords do not match',
-        path: ['confirmPassword'],
-    });
 
 type IntegrationRow = {
     key: string;
@@ -32,20 +24,25 @@ type IntegrationRow = {
     isSecret: boolean;
 };
 
-const INTEGRATION_LABELS: Record<string, string> = {
-    titak_api_key: 'Titak API key',
-    titak_base_url: 'Titak base URL',
-    insurance_tamin_api_key: 'Tamin (تامین اجتماعی) API key',
-    insurance_salamat_api_key: 'Salamat (سلامت) API key',
-    insurance_mosalah_api_key: 'Mosalah (نیروهای مسلح) API key',
-    insurance_default_coverage_percent: 'Default insurer coverage % (0–100)',
-};
-
 export default function SettingsPage() {
     const t = useTranslations('settings');
+    const locale = useLocale() as 'fa' | 'en';
     const rolesT = useTranslations('roles');
+    const employeesT = useTranslations('employees');
+    const authT = useTranslations('auth');
     const commonT = useTranslations('common');
     const msgT = useTranslations('messages');
+
+    const passwordSchema = z
+        .object({
+            currentPassword: z.string().min(1, authT('passwordRequired')),
+            newPassword: z.string().refine(isValidPassword, employeesT('passwordMinLength')),
+            confirmPassword: z.string(),
+        })
+        .refine((data) => data.newPassword === data.confirmPassword, {
+            message: t('passwordMismatch'),
+            path: ['confirmPassword'],
+        });
 
     const {user} = useAuth();
     const {get, put, patch} = useApi();
@@ -68,7 +65,7 @@ export default function SettingsPage() {
         setPwError('');
         setPwSuccess('');
         try {
-            await put('/auth/change-password', {
+            await apiPut('/auth/change-password', {
                 currentPassword: data.currentPassword,
                 newPassword: data.newPassword,
             });
@@ -110,10 +107,8 @@ export default function SettingsPage() {
     useEffect(() => {
         if (!isManager) return;
         setBranchesLoading(true);
-        get<PaginatedResponse<Branch>>('/branches', {params: {limit: 100}})
-            .then((data) => {
-                if (data) setBranches(data.items);
-            })
+        fetchAllPages<Branch>(get, '/branches')
+            .then((items) => items && setBranches(items))
             .finally(() => setBranchesLoading(false));
     }, [isManager, get]);
 
@@ -139,7 +134,7 @@ export default function SettingsPage() {
         setFranchiseError('');
         setFranchiseSuccess('');
         try {
-            await put('/settings/franchise', {amount: franchise});
+            await apiPut('/settings/franchise', {amount: franchise});
             setFranchiseSuccess(t('franchiseUpdated'));
         } catch (err: any) {
             setFranchiseError(err.message || msgT('error'));
@@ -162,7 +157,7 @@ export default function SettingsPage() {
         const data = await put<IntegrationRow[]>('/settings/integrations', {entries});
         if (data) {
             setIntegrations(data);
-            setIntegrationsMsg('Integration settings saved');
+            setIntegrationsMsg(t('integrationsSaved'));
             const drafts: Record<string, string> = {};
             data.forEach((row) => {
                 drafts[row.key] = row.isSecret ? '' : row.value;
@@ -172,6 +167,9 @@ export default function SettingsPage() {
             setIntegrationsErr(msgT('error'));
         }
     };
+
+    const integrationLabel = (key: string) =>
+        t.has(`integrationLabels.${key}` as any) ? t(`integrationLabels.${key}` as any) : key;
 
     return (
         <div className="max-w-2xl mx-auto space-y-6 px-4 sm:px-0">
@@ -221,7 +219,7 @@ export default function SettingsPage() {
                                 {commonT('save')}
                             </Button>
                         </div>
-                        <p className="text-xs text-muted-foreground">{formatIRR(franchise)}</p>
+                        <p className="text-xs text-muted-foreground">{formatIRR(franchise, locale)}</p>
                     </CardContent>
                 </Card>
             )}
@@ -229,10 +227,9 @@ export default function SettingsPage() {
             {isManager && (
                 <Card>
                     <CardHeader>
-                        <CardTitle>Integrations (Titak & Insurance)</CardTitle>
+                        <CardTitle>{t('integrationsTitle')}</CardTitle>
                         <CardDescription>
-                            Paste API keys from your contracts. Secrets are stored server-side and masked in the UI.
-                            Leave a secret field blank to keep the existing value.
+                            {t('integrationsDescription')}
                         </CardDescription>
                     </CardHeader>
                     <CardContent className="space-y-4">
@@ -245,11 +242,11 @@ export default function SettingsPage() {
                                 <div key={row.key} className="space-y-1">
                                     <Input
                                         label={
-                                            INTEGRATION_LABELS[row.key] || row.key +
-                                            (row.configured && row.isSecret ? ' (configured)' : '')
+                                            integrationLabel(row.key) +
+                                            (row.configured && row.isSecret ? ` (${t('configured')})` : '')
                                         }
                                         type={row.isSecret ? 'password' : 'text'}
-                                        placeholder={row.isSecret ? (row.configured ? '•••• (unchanged if empty)' : 'Paste key') : ''}
+                                        placeholder={row.isSecret ? (row.configured ? t('unchangedIfEmpty') : t('pasteKey')) : ''}
                                         value={integrationDrafts[row.key] ?? ''}
                                         onChange={(e) =>
                                             setIntegrationDrafts((prev) => ({
@@ -268,9 +265,7 @@ export default function SettingsPage() {
                             <Button onClick={saveIntegrations}>{commonT('save')}</Button>
                         </div>
                         <p className="text-xs text-muted-foreground leading-relaxed">
-                            Iranian insurer APIs (Tamin, Salamat, Mosalah) are contract-based — keys are issued only to
-                            licensed pharmacies by each organization. This app cannot provide those keys. After you paste
-                            them here, claim/validation adapters can use them.
+                            {t('integrationsHint')}
                         </p>
                     </CardContent>
                 </Card>

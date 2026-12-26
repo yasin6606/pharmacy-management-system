@@ -6,14 +6,15 @@ export class SalesController {
     constructor(private salesService: SalesService) {}
 
     batchSale = asyncHandler(async (req: Request, res: Response) => {
-        const {items, payment} = req.body;
+        const {items, payment, requestId, replacesRequestIds, expectedPatientShare} = req.body;
 
         // Returns sale summary object (basketId, insurance shares, currency) — not a boolean
         const saleResult = await this.salesService.recordBatchSale(
             items,
             req.user.userId,
             req.user.branchId || '',
-            payment || {method: 'cash'}
+            payment || {method: 'cash'},
+            {requestId, replacesRequestIds, expectedPatientShare}
         );
 
         res.status(201).json({
@@ -63,7 +64,7 @@ export class SalesController {
 
     markBasketPaid = asyncHandler(async (req: Request, res: Response) => {
         const {basketId} = req.params;
-        await this.salesService.markBasketAsPaid(basketId, req.user.branchId || '');
-        res.json({success: true, message: 'Credit marked as paid'});
+        const data = await this.salesService.markBasketAsPaid(basketId);
+        res.json({success: true, data, message: 'Credit marked as paid'});
     });
 }

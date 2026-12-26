@@ -14,6 +14,8 @@ export const pathnames = {
     '/sales': '/sales',
     '/sales/records': '/sales/records',
     '/sales/new': '/sales/new',
+    '/customers': '/customers',
+    '/operations': '/operations',
     '/credits': '/credits',
     '/reports': '/reports',
     '/employees': '/employees',

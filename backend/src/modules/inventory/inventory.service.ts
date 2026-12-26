@@ -3,7 +3,22 @@ import {Drug} from './entities/Drug';
 import {DrugBatch} from './entities/DrugBatch';
 import {StockMovement, MovementType} from './entities/StockMovement';
 import {AppError} from '../../core/errors/AppError';
-import {ILike} from 'typeorm';
+import {isForeignKeyViolation} from '../../core/errors/dbErrors';
+import {ILike, In} from 'typeorm';
+import {
+    nonNegativeAmount,
+    nonNegativeInt,
+    positiveInt,
+    requireId,
+    validDate,
+} from './validators';
+
+/** Optional price: blank clears it, anything else must be a valid amount. */
+function optionalPrice(value: unknown, label: string): number | null {
+    return value === undefined || value === null || value === ''
+        ? null
+        : nonNegativeAmount(value, label);
+}
 
 export class InventoryService {
     private drugRepo = AppDataSource.getRepository(Drug);
@@ -16,7 +31,7 @@ export class InventoryService {
 
         const brand = data.brand?.trim() ? data.brand.trim() : null;
         const enteringDate = data.enteringDate
-            ? new Date(data.enteringDate as unknown as string)
+            ? validDate(data.enteringDate, 'enteringDate')
             : new Date();
 
         const drug = this.drugRepo.create({
@@ -52,17 +67,23 @@ export class InventoryService {
         const drug = await this.drugRepo.findOne({where: {id}});
         if (!drug) throw new AppError('Drug not found', 404);
 
-        if (data.name !== undefined) drug.name = String(data.name).trim();
-        if (data.company !== undefined) drug.company = String(data.company).trim();
+        if (data.name !== undefined) {
+            drug.name = String(data.name ?? '').trim();
+            if (!drug.name) throw new AppError('Drug name is required', 400);
+        }
+        if (data.company !== undefined) {
+            drug.company = String(data.company ?? '').trim();
+            if (!drug.company) throw new AppError('Company is required', 400);
+        }
         if (data.brand !== undefined) {
             drug.brand = data.brand ? String(data.brand).trim() : null;
         }
         if (data.enteringDate !== undefined) {
-            drug.enteringDate = new Date(data.enteringDate as unknown as string);
+            drug.enteringDate = validDate(data.enteringDate, 'enteringDate');
         }
         if (data.lastPriceUpdateDate !== undefined) {
             drug.lastPriceUpdateDate = data.lastPriceUpdateDate
-                ? new Date(data.lastPriceUpdateDate as unknown as string)
+                ? validDate(data.lastPriceUpdateDate, 'lastPriceUpdateDate')
                 : null;
         }
         if (data.titakCode !== undefined) {
@@ -91,35 +112,62 @@ export class InventoryService {
     }
 
     async deleteDrug(id: string) {
-        const drug = await this.drugRepo.findOne({
-            where: {id},
-            relations: ['batches'],
-        });
-        if (!drug) throw new AppError('Drug not found', 404);
+        try {
+            return await AppDataSource.transaction(async (manager) => {
+                const drug = await manager.findOne(Drug, {where: {id: requireId(id, 'id')}});
+                if (!drug) throw new AppError('Drug not found', 404);
 
-        const stockLeft = (drug.batches || []).reduce((sum, b) => sum + Number(b.count || 0), 0);
-        if (stockLeft > 0) {
-            throw new AppError(
-                `Cannot delete drug with remaining stock (${stockLeft} units). Zero out or transfer batches first.`,
-                400
-            );
+                const batches = await manager.find(DrugBatch, {
+                    where: {drugId: drug.id},
+                    order: {id: 'ASC'},
+                    lock: {mode: 'pessimistic_write'},
+                });
+                const stockLeft = batches.reduce((sum, b) => sum + Number(b.count || 0), 0);
+                if (stockLeft > 0) {
+                    throw new AppError(
+                        `Cannot delete drug with remaining stock (${stockLeft} units). Zero out or transfer batches first.`,
+                        400
+                    );
+                }
+
+                await manager.delete(DrugBatch, {drugId: drug.id});
+                await manager.delete(Drug, {id: drug.id});
+                return true;
+            });
+        } catch (err) {
+            if (isForeignKeyViolation(err)) {
+                throw new AppError(
+                    'Cannot delete drug: it has recorded sales, stock movements or reports',
+                    409
+                );
+            }
+            throw err;
         }
-
-        await this.drugRepo.remove(drug);
-        return true;
     }
 
     async addBatch(data: Partial<DrugBatch>) {
         if (!data.drugId || !data.branchId) {
             throw new AppError('drugId and branchId are required', 400);
         }
-        if (data.count !== undefined && data.count < 0) {
-            throw new AppError('Batch count cannot be negative', 400);
-        }
-        const drug = await this.drugRepo.findOne({where: {id: data.drugId}});
+        const drugId = requireId(data.drugId, 'drugId');
+        const branchId = requireId(data.branchId, 'branchId');
+        validDate(data.expirationDate, 'expirationDate');
+
+        // Copy known fields only: an `id` in the body would overwrite that batch
+        const batch = this.batchRepo.create({
+            drugId,
+            branchId,
+            expirationDate: data.expirationDate,
+            count: nonNegativeInt(data.count === undefined ? 0 : data.count, 'Batch count'),
+            isOffer: data.isOffer ?? false,
+            exchangedQuantity: nonNegativeInt(data.exchangedQuantity ?? 0, 'exchangedQuantity'),
+            purchasePrice: optionalPrice(data.purchasePrice, 'purchasePrice'),
+            sellingPrice: optionalPrice(data.sellingPrice, 'sellingPrice'),
+        });
+
+        const drug = await this.drugRepo.findOne({where: {id: drugId}});
         if (!drug) throw new AppError('Drug not found', 404);
 
-        const batch = this.batchRepo.create(data);
         return this.batchRepo.save(batch);
     }
 
@@ -132,58 +180,80 @@ export class InventoryService {
     }
 
     async updateBatch(id: string, data: Partial<DrugBatch>) {
-        const batch = await this.batchRepo.findOne({where: {id}});
-        if (!batch) throw new AppError('Batch not found', 404);
-        if (data.count !== undefined && data.count < 0) {
-            throw new AppError('Batch count cannot be negative', 400);
-        }
-        if (data.expirationDate !== undefined) {
-            batch.expirationDate = new Date(data.expirationDate as unknown as string);
-        }
-        if (data.count !== undefined) batch.count = data.count;
-        if (data.isOffer !== undefined) batch.isOffer = data.isOffer;
-        if (data.purchasePrice !== undefined) batch.purchasePrice = data.purchasePrice as any;
-        if (data.sellingPrice !== undefined) batch.sellingPrice = data.sellingPrice as any;
-        return this.batchRepo.save(batch);
-    }
-
-    async transferStock(
-        batchId: string,
-        toBranchId: string,
-        quantity: number,
-        performedById: string
-    ) {
-        if (quantity <= 0) throw new AppError('Quantity must be positive', 400);
+        const batchId = requireId(id, 'id');
 
         return AppDataSource.transaction(async (manager) => {
+            // Locked so a concurrent sale cannot be undone by writing back a stale count
             const batch = await manager.findOne(DrugBatch, {
                 where: {id: batchId},
                 lock: {mode: 'pessimistic_write'},
             });
             if (!batch) throw new AppError('Batch not found', 404);
-            if (batch.branchId === toBranchId) {
+
+            if (data.expirationDate !== undefined) {
+                batch.expirationDate = validDate(data.expirationDate, 'expirationDate');
+            }
+            if (data.count !== undefined) batch.count = nonNegativeInt(data.count, 'Batch count');
+            if (data.isOffer !== undefined) batch.isOffer = data.isOffer;
+            if (data.purchasePrice !== undefined) {
+                batch.purchasePrice = optionalPrice(data.purchasePrice, 'purchasePrice');
+            }
+            if (data.sellingPrice !== undefined) {
+                batch.sellingPrice = optionalPrice(data.sellingPrice, 'sellingPrice');
+            }
+            return manager.save(batch);
+        });
+    }
+
+    async transferStock(
+        batchId: string,
+        toBranchId: string,
+        requestedQuantity: number,
+        performedById: string
+    ) {
+        const sourceId = requireId(batchId, 'batchId');
+        const targetBranchId = requireId(toBranchId, 'toBranchId');
+        const quantity = positiveInt(requestedQuantity, 'Quantity');
+
+        return AppDataSource.transaction(async (manager) => {
+            const source = await manager.findOne(DrugBatch, {where: {id: sourceId}});
+            if (!source) throw new AppError('Batch not found', 404);
+            if (source.branchId === targetBranchId) {
                 throw new AppError('Cannot transfer to the same branch', 400);
             }
+
+            // One transfer per drug at a time: a waiting transfer must see the destination
+            // batch an earlier one created instead of adding a duplicate.
+            await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+                `transfer:${source.drugId}`,
+            ]);
+
+            // Lock source and destination together in id order (the same order sales use)
+            // so that opposite transfers and sales cannot deadlock.
+            const locked = await manager.find(DrugBatch, {
+                where: {
+                    drugId: source.drugId,
+                    branchId: In([source.branchId, targetBranchId]),
+                    expirationDate: source.expirationDate,
+                },
+                order: {id: 'ASC'},
+                lock: {mode: 'pessimistic_write'},
+            });
+            const batch = locked.find((b) => b.id === sourceId);
+            if (!batch) throw new AppError('Batch was changed meanwhile, please retry', 409);
             if (batch.count < quantity) throw new AppError('Insufficient stock', 400);
 
             batch.count -= quantity;
             await manager.save(batch);
 
-            let destBatch = await manager.findOne(DrugBatch, {
-                where: {
-                    drugId: batch.drugId,
-                    branchId: toBranchId,
-                    expirationDate: batch.expirationDate,
-                },
-                lock: {mode: 'pessimistic_write'},
-            });
+            let destBatch = locked.find((b) => b.branchId === targetBranchId);
 
             if (destBatch) {
                 destBatch.count += quantity;
             } else {
                 destBatch = manager.create(DrugBatch, {
                     drugId: batch.drugId,
-                    branchId: toBranchId,
+                    branchId: targetBranchId,
                     expirationDate: batch.expirationDate,
                     count: quantity,
                     isOffer: batch.isOffer,
@@ -198,7 +268,7 @@ export class InventoryService {
                 type: MovementType.TRANSFER,
                 quantity,
                 fromBranchId: batch.branchId,
-                toBranchId,
+                toBranchId: targetBranchId,
                 performedById,
             });
 
@@ -239,7 +309,7 @@ export class InventoryService {
 
         const [entities, total] = await this.drugRepo.findAndCount({
             where,
-            order: {enteringDate: 'DESC', name: 'ASC'},
+            order: {enteringDate: 'DESC', name: 'ASC', id: 'ASC'},
             skip,
             take: limit,
         });

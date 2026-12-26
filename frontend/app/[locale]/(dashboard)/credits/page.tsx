@@ -1,9 +1,10 @@
 'use client';
 import {useState, useEffect} from 'react';
 import {useTranslations, useLocale} from 'next-intl';
+import {formatDate} from '@/lib/date';
 import {useApi} from '@/hooks/useAPI';
 import {useRole} from '@/hooks/useRole';
-import {Sale, Branch, PaginatedResponse} from '@/types';
+import {Sale, Branch} from '@/types';
 import {Card, CardContent, CardHeader, CardTitle} from '@/components/ui/Card';
 import {Select} from '@/components/ui/Select';
 import {Input} from '@/components/ui/Input';
@@ -22,6 +23,7 @@ import {
     Search,
     CheckCircle,
 } from 'lucide-react';
+import {fetchAllPages} from '@/lib/fetchAllPages';
 import {formatIRR} from '@/lib/currency';
 
 type BasketGroup = {
@@ -57,18 +59,16 @@ export default function CreditsPage() {
 
     useEffect(() => {
         if (isManager || isAccountant) {
-            get<PaginatedResponse<Branch>>('/branches', {params: {limit: 100}}).then(
-                (d) => d && setBranches(d.items)
-            );
+            fetchAllPages<Branch>(get, '/branches').then((items) => items && setBranches(items));
         }
     }, [get, isManager, isAccountant]);
 
     const fetchCredits = async () => {
         setLoading(true);
-        const params: Record<string, string | number> = {page: 1, limit: 200, paymentMethod: 'credit'};
+        const params: Record<string, string | number> = {paymentMethod: 'credit'};
         if (branchId) params.branchId = branchId;
-        const data = await get<PaginatedResponse<Sale>>('/sales', {params});
-        if (data) setAllCredits(data.items);
+        const data = await fetchAllPages<Sale>(get, '/sales', params);
+        if (data) setAllCredits(data);
         setLoading(false);
     };
 
@@ -93,7 +93,7 @@ export default function CreditsPage() {
         }
         const group = groupMap.get(basketId)!;
         group.items.push(sale);
-        group.total += Number(sale.totalPrice);
+        group.total += Number(sale.patientShareAmount ?? sale.totalPrice);
         if (sale.soldDate < group.date) group.date = sale.soldDate;
         if (!sale.isPaid) group.isPaid = false;
     }
@@ -127,8 +127,8 @@ export default function CreditsPage() {
     const markAsPaid = async (basketId: string) => {
         setMarkingPaid(basketId);
         try {
-            await patch(`/sales/basket/${basketId}/pay`, {});
-            fetchCredits();
+            const result = await patch(`/sales/basket/${basketId}/pay`, {});
+            if (result !== undefined) fetchCredits();
         } finally {
             setMarkingPaid(null);
         }
@@ -209,7 +209,7 @@ export default function CreditsPage() {
                                                 </div>
                                                 <div className="flex items-center gap-1">
                                                     <Calendar className="h-4 w-4 text-muted-foreground" />
-                                                    <span>{new Date(group.date).toLocaleDateString()}</span>
+                                                    <span>{formatDate(group.date, locale)}</span>
                                                 </div>
                                             </div>
                                             <div className="flex items-center gap-4 ml-4">

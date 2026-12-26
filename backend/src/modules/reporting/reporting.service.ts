@@ -2,7 +2,7 @@ import {AppDataSource} from '../../core/config/database';
 import {SaleTransaction} from '../sales/entities/SaleTransaction';
 import * as csv from 'json2csv';
 import PDFDocument from 'pdfkit';
-import {paginate} from '../../core/utils/pagination';
+import {dayBounds} from '../sales/dayBounds';
 
 export class ReportingService {
     /**
@@ -11,7 +11,7 @@ export class ReportingService {
     private buildSalesQuery(filters: any) {
         const query = AppDataSource.getRepository(SaleTransaction)
             .createQueryBuilder('sale')
-            .select('DATE(sale.soldDate)', 'date')
+            .select("TO_CHAR(DATE(sale.soldDate), 'YYYY-MM-DD')", 'date')
             .addSelect('branch.name', 'branch')
             .addSelect('employee.full_name', 'employee')
             .addSelect('drug.name', 'drug')
@@ -24,10 +24,19 @@ export class ReportingService {
             .groupBy('DATE(sale.soldDate)')
             .addGroupBy('branch.id')
             .addGroupBy('employee.id')
-            .addGroupBy('drug.id');
+            .addGroupBy('drug.id')
+            .orderBy('DATE(sale.soldDate)', 'DESC')
+            .addOrderBy('branch.name', 'ASC')
+            .addOrderBy('employee.full_name', 'ASC')
+            .addOrderBy('drug.name', 'ASC')
+            // Names are not unique; ids keep pages stable
+            .addOrderBy('branch.id', 'ASC')
+            .addOrderBy('employee.id', 'ASC')
+            .addOrderBy('drug.id', 'ASC');
 
-        if (filters.startDate) query.andWhere('sale.soldDate >= :startDate', {startDate: filters.startDate});
-        if (filters.endDate) query.andWhere('sale.soldDate <= :endDate', {endDate: filters.endDate});
+        const {from, to} = dayBounds(filters.startDate, filters.endDate);
+        if (from) query.andWhere('sale.soldDate >= :from', {from});
+        if (to) query.andWhere('sale.soldDate <= :to', {to});
         if (filters.branchId) query.andWhere('sale.branchId = :branchId', {branchId: filters.branchId});
 
         return query;
@@ -71,7 +80,8 @@ export class ReportingService {
     generateCSV(data: any[]): string {
         if (data.length === 0) return '';
         const parser = new csv.Parser({fields: Object.keys(data[0])});
-        return parser.parse(data);
+        // The BOM makes Excel read Persian names as UTF-8
+        return '\uFEFF' + parser.parse(data);
     }
 
     generatePDF(data: any[]): Promise<Buffer> {

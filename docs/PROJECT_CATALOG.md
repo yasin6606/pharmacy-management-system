@@ -276,7 +276,7 @@ Login, Setup, Dashboard, Drugs, Batches, Sales desk, Records, Credits, Customers
 | Settings / IntegrationSetting | key-value | Config & secrets |
 
 **Money:** whole IRR; UI formats only.  
-**Schema:** `TYPEORM_SYNCHRONIZE=false` in Compose; migration `BaselinePharmacyOps` for additive ops tables.
+**Schema:** `TYPEORM_SYNCHRONIZE=false` in Compose; the backend applies migrations at startup.
 
 ---
 
@@ -341,7 +341,7 @@ Helmet headers; TLS recommended at edge in production.
 ```
 select POS → POST .../pos/initiate { amount: patientShare }
 → terminal payment → POST .../pos/confirm { approved: true }
-→ POST /sales/batch { payment: { method: 'pos', posReference } }
+→ POST /sales/batch { requestId, expectedPatientShare, payment: { method: 'pos', posReference } }
 ```
 
 ### Credits
@@ -391,7 +391,7 @@ cd infrastructure && cp .env.example .env
 docker compose up --build -d
 ```
 
-Migrations: `backend/src/migrations/` — run with CLI DataSource after bootstrap.
+Migrations: `backend/src/migrations/` — applied at backend startup, or by hand with the CLI DataSource.
 
 Oracle Cloud ARM: `infrastructure/deploy/oracle-cloud.md`.
 
@@ -424,7 +424,7 @@ Prefix: `/api/v1`. Success: `{ success: true, data }`.
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/sales`, `/sales/summary` | List / aggregates |
-| POST | `/sales/batch` | Atomic basket sale |
+| POST | `/sales/batch` | Atomic basket sale. Optional `requestId` (uuid; a retry returns the first sale), `replacesRequestIds` (abandoned attempts; 409 `SALE_ALREADY_RECORDED` if one was saved) and `expectedPatientShare` (409 `SALE_TOTAL_CHANGED` if the total differs) |
 | PATCH | `/sales/basket/:id/pay` | Mark credit paid |
 | POST/GET | `/integrations/pos/*` | Terminal lifecycle |
 
@@ -460,7 +460,7 @@ Prefix: `/api/v1`. Success: `{ success: true, data }`.
 | `JWT_EXPIRES_IN` | Backend | no | Default **`8h`** |
 | `DATABASE_URL` | Backend | yes | Connection string |
 | `REDIS_URL` | Backend | no | Rate limits |
-| `TYPEORM_SYNCHRONIZE` | Backend | no | Bootstrap only |
+| `TYPEORM_SYNCHRONIZE` | Backend | no | Development only |
 | `TITAK_API_KEY` | Backend | no | Fallback |
 | `LOG_LEVEL` | Backend | no | Log verbosity |
 | `LOG_TO_FILES` | Backend | no | File transports |
@@ -475,7 +475,7 @@ Prefix: `/api/v1`. Success: `{ success: true, data }`.
 ### First boot checklist
 
 1. Strong secrets in `.env` + `CORS_ORIGIN`  
-2. Schema strategy (sync once **or** migrations)  
+2. Schema: migrations run at backend startup  
 3. `docker compose up --build -d`  
 4. `/health` OK  
 5. Setup manager → branch → drugs/batches  

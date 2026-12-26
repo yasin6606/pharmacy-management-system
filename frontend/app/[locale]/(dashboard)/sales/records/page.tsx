@@ -1,6 +1,7 @@
 'use client';
 import {useState, useEffect} from 'react';
 import {useTranslations, useLocale} from 'next-intl';
+import {formatDateTime} from '@/lib/date';
 import {useApi} from '@/hooks/useAPI';
 import {useRole} from '@/hooks/useRole';
 import {Sale, Branch, PaginatedResponse} from '@/types';
@@ -9,6 +10,7 @@ import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/c
 import {Select} from '@/components/ui/Select';
 import {Pagination} from '@/components/ui/Pagination';
 import {Filter, ShoppingCart} from 'lucide-react';
+import {fetchAllPages} from '@/lib/fetchAllPages';
 import {formatIRR} from '@/lib/currency';
 
 export default function SalesRecordsPage() {
@@ -29,9 +31,7 @@ export default function SalesRecordsPage() {
 
     useEffect(() => {
         if (isManager || isAccountant) {
-            get<PaginatedResponse<Branch>>('/branches', {params: {limit: 100}}).then(
-                (d) => d && setBranches(d.items)
-            );
+            fetchAllPages<Branch>(get, '/branches').then((items) => items && setBranches(items));
         }
     }, [get, isManager, isAccountant]);
 
@@ -105,7 +105,7 @@ export default function SalesRecordsPage() {
                                     {sales.map((s) => (
                                         <TableRow key={s.id}>
                                             <TableCell className="whitespace-nowrap text-xs sm:text-sm">
-                                                {new Date(s.soldDate).toLocaleString()}
+                                                {formatDateTime(s.soldDate, locale)}
                                             </TableCell>
                                             <TableCell className="font-medium text-xs sm:text-sm">
                                                 {s.drugBatch?.drug?.name || '—'}

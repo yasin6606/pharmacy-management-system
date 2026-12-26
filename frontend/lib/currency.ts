@@ -22,3 +22,15 @@ export function formatIRRCompact(amount: number | string | null | undefined): st
     if (!Number.isFinite(n)) return '0';
     return irrFormatterEn.format(n);
 }
+
+/**
+ * Parse a whole-rial amount typed by a cashier. Accepts thousands separators and
+ * Persian/Arabic digits; returns null when the text is blank or not a whole amount.
+ */
+export function parseIRR(input: string): number | null {
+    const normalized = input
+        .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+        .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+        .replace(/[\s,٬،]/g, '');
+    return /^\d+$/.test(normalized) ? Number(normalized) : null;
+}

@@ -1,10 +1,11 @@
 'use client';
 import {useEffect, useState} from 'react';
-import {useTranslations} from 'next-intl';
+import {useLocale, useTranslations} from 'next-intl';
 import {useParams} from 'next/navigation';
 import {useRouter} from '@/navigation';
 import {useRole} from '@/hooks/useRole';
 import {Drug, DrugBatch} from '@/types';
+import {formatIRR} from '@/lib/currency';
 import {Button} from '@/components/ui/Button';
 import {Card, CardContent, CardHeader, CardTitle} from '@/components/ui/Card';
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/Table';
@@ -14,6 +15,7 @@ import {Spinner} from '@/components/ui/Spinner';
 import {ArrowLeft, Pencil, Plus, RefreshCw, AlertTriangle, Package} from 'lucide-react';
 import {DrugForm} from '@/components/forms/DrugForm';
 import {AddBatchForm} from '@/components/forms/AddBatchForm';
+import {formatDate, formatDateTime} from '@/lib/date';
 import {useApi} from "@/hooks/useAPI"; // You'll need to create this or use inline modal
 
 export default function DrugDetailPage() {
@@ -21,6 +23,7 @@ export default function DrugDetailPage() {
     const commonT = useTranslations('common');
     const msgT = useTranslations('messages');
 
+    const locale = useLocale() as 'fa' | 'en';
     const router = useRouter();
     const params = useParams();
     const {canAdjustStock} = useRole();
@@ -135,12 +138,12 @@ export default function DrugDetailPage() {
                     </div>
                     <div>
                         <p className="text-sm font-medium text-muted-foreground">{inventoryT('enteringDate')}</p>
-                        <p className="text-foreground">{new Date(drug.enteringDate).toLocaleDateString()}</p>
+                        <p className="text-foreground">{formatDate(drug.enteringDate, locale)}</p>
                     </div>
                     <div>
                         <p className="text-sm font-medium text-muted-foreground">{inventoryT('lastPriceUpdate')}</p>
                         <p className="text-foreground">
-                            {drug.lastPriceUpdateDate ? new Date(drug.lastPriceUpdateDate).toLocaleString() : '—'}
+                            {drug.lastPriceUpdateDate ? formatDateTime(drug.lastPriceUpdateDate, locale) : '—'}
                         </p>
                     </div>
                 </CardContent>
@@ -185,7 +188,7 @@ export default function DrugDetailPage() {
                                                 <TableCell>{batch.branch?.name || '—'}</TableCell>
                                                 <TableCell>
                                                     <div className="flex items-center gap-1">
-                                                        {new Date(batch.expirationDate).toLocaleDateString()}
+                                                        {formatDate(batch.expirationDate, locale)}
                                                         {isExpiringSoon && (
                                                             <span title={inventoryT('expiringSoon')}> <AlertTriangle
                                                                 className="h-4 w-4 text-amber-500"/> </span>
@@ -196,7 +199,11 @@ export default function DrugDetailPage() {
                                                     className={batch.count < 10 ? 'text-red-600 font-medium' : ''}>
                                                     {batch.count}
                                                 </TableCell>
-                                                <TableCell>${batch.sellingPrice}</TableCell>
+                                                <TableCell className="tabular-nums">
+                                                    {batch.sellingPrice == null
+                                                        ? '—'
+                                                        : formatIRR(batch.sellingPrice, locale)}
+                                                </TableCell>
                                                 <TableCell>
                                                     <Badge variant={batch.isOffer ? 'success' : 'default'}>
                                                         {batch.isOffer ? inventoryT('yes') : inventoryT('no')}

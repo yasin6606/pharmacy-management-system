@@ -17,9 +17,17 @@ fi
 
 echo "==> Rebuild & restart"
 docker compose up --build -d
+# Nginx resolves container addresses only at startup; rebuilt containers may have new ones
+docker compose restart nginx
 docker compose ps
 
 echo "==> Health"
-curl -fsS "http://127.0.0.1/health" || curl -fsS "http://127.0.0.1:80/health" || true
+HTTP_PORT="$(sed -n 's/^HTTP_PORT=//p' .env | tail -n 1 | tr -d "\"' \r")"
+HEALTH_URL="http://127.0.0.1:${HTTP_PORT:-80}/health"
+if ! curl -fsS --retry 15 --retry-delay 2 --retry-all-errors "${HEALTH_URL}"; then
+  echo
+  echo "ERROR: ${HEALTH_URL} is not healthy. Check: docker compose logs backend nginx"
+  exit 1
+fi
 echo
 echo "Update complete."

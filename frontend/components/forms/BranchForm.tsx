@@ -11,7 +11,7 @@ import {Branch} from '@/types';
 
 // ✅ isWarehouse is now required (no .optional())
 const branchSchema = z.object({
-    name: z.string().min(1, 'Name is required'),
+    name: z.string().min(1),
     address: z.string().optional(),
     isWarehouse: z.boolean(),
 });
@@ -27,8 +27,8 @@ interface BranchFormProps {
 export function BranchForm({branch, onSuccess, onCancel}: BranchFormProps) {
     const t = useTranslations('branches');
     const commonT = useTranslations('common');
+    const v = useTranslations('validation');
     const [submitting, setSubmitting] = useState(false);
-    const [error, setError] = useState<string | null>(null);
 
     const {put, post} = useApi();
 
@@ -61,16 +61,12 @@ export function BranchForm({branch, onSuccess, onCancel}: BranchFormProps) {
 
     const onSubmit = async (data: BranchFormData) => {
         setSubmitting(true);
-        setError(null);
         try {
-            if (branch) {
-                await put(`/branches/${branch.id}`, data);
-            } else {
-                await post('/branches', data);
-            }
-            onSuccess();
-        } catch (err: any) {
-            setError(err.response?.data?.message || commonT('error'));
+            const result = branch
+                ? await put(`/branches/${branch.id}`, data)
+                : await post('/branches', data);
+            // On failure useApi has shown the reason; keep the form open with its values
+            if (result !== undefined) onSuccess();
         } finally {
             setSubmitting(false);
         }
@@ -78,22 +74,16 @@ export function BranchForm({branch, onSuccess, onCancel}: BranchFormProps) {
 
     return (
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-            {error && (
-                <div className="bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 p-3 rounded-md text-sm">
-                    {error}
-                </div>
-            )}
-
             <Input
                 label={t('branchName')}
                 {...register('name')}
-                error={errors.name?.message}
+                error={errors.name && v('required')}
             />
 
             <Input
                 label={t('address')}
                 {...register('address')}
-                error={errors.address?.message}
+                error={errors.address && v('invalid')}
             />
 
             <div className="flex items-center gap-2">

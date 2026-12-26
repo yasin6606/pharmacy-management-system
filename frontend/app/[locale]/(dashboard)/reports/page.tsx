@@ -12,6 +12,7 @@ import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/c
 import {Spinner} from '@/components/ui/Spinner';
 import {FileText, FileSpreadsheet} from 'lucide-react';
 import {Pagination} from '@/components/ui/Pagination';
+import {fetchAllPages} from '@/lib/fetchAllPages';
 import {formatIRR} from '@/lib/currency';
 
 export default function ReportsPage() {
@@ -19,7 +20,7 @@ export default function ReportsPage() {
     const branchT = useTranslations('branches');
     const locale = useLocale() as 'fa' | 'en';
 
-    const {get} = useApi();
+    const {get, handleError} = useApi();
     const {user} = useAuth();
 
     const [startDate, setStartDate] = useState('');
@@ -34,8 +35,8 @@ export default function ReportsPage() {
     const limit = 10;
 
     const fetchBranches = async () => {
-        const data = await get<PaginatedResponse<Branch>>('/branches');
-        if (data) setBranches(data.items);
+        const items = await fetchAllPages<Branch>(get, '/branches');
+        if (items) setBranches(items);
         setLoadingBranches(false);
     };
 
@@ -72,9 +73,15 @@ export default function ReportsPage() {
         params.append('format', format);
 
         const {api} = await import('@/lib/api');
-        const response = await api.get<Blob>(`/reporting/sales/export?${params.toString()}`, {
-            responseType: 'blob',
-        });
+        let response;
+        try {
+            response = await api.get<Blob>(`/reporting/sales?${params.toString()}`, {
+                responseType: 'blob',
+            });
+        } catch (error) {
+            handleError(error);
+            return;
+        }
 
         const blob = new Blob([response.data], {
             type: format === 'csv' ? 'text/csv' : 'application/pdf',

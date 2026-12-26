@@ -7,24 +7,25 @@ import {useTranslations} from 'next-intl';
 import {Input} from '@/components/ui/Input';
 import {Button} from '@/components/ui/Button';
 import {apiPost, ApiError} from '@/lib/api';
+import {isValidPassword} from '@/lib/passwordPolicy';
 import {useRouter} from '@/navigation';
 import {useState} from 'react';
 import {Pill} from 'lucide-react';
 import {ThemeToggle} from '@/components/ui/ThemeToggle';
 import {LanguageSwitcher} from '@/components/ui/LanguageSwitcher';
 
-const schema = z.object({
-    email: z.string().email(),
-    password: z.string().min(6),
-    fullName: z.string().min(1),
-});
-
-type FormData = z.infer<typeof schema>;
-
 export default function SetupPage() {
     const t = useTranslations('auth');
     const commonT = useTranslations('common');
     const msgT = useTranslations('messages');
+    const employeesT = useTranslations('employees');
+
+    const schema = z.object({
+        email: z.string().email(employeesT('invalidEmail')),
+        password: z.string().refine(isValidPassword, employeesT('passwordMinLength')),
+        fullName: z.string().trim().min(1, employeesT('fullNameRequired')),
+    });
+    type FormData = z.infer<typeof schema>;
 
     const router = useRouter();
     const [error, setError] = useState('');
@@ -63,7 +64,7 @@ export default function SetupPage() {
                         <Pill className="h-6 w-6" aria-hidden />
                     </span>
                     <h1 className="page-title text-2xl sm:text-3xl text-[var(--color-foreground)]">{t('setup')}</h1>
-                    <p className="text-sm text-[var(--color-muted-foreground)] mt-1">Create the first manager account</p>
+                    <p className="text-sm text-[var(--color-muted-foreground)] mt-1">{t('setupDescription')}</p>
                     <div className="glass-divider w-20 mt-4" aria-hidden />
                 </div>
 

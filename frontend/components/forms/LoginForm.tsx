@@ -12,14 +12,15 @@ import {ApiError} from '@/lib/api';
 export function LoginForm() {
     const t = useTranslations('auth');
     const c = useTranslations('common');
+    const e = useTranslations('employees');
     const m = useTranslations('messages');
 
     const {login} = useAuth();
     const [error, setError] = useState('');
 
     const schema = z.object({
-        email: z.string().email(t('email')),
-        password: z.string().min(6),
+        email: z.string().email(e('invalidEmail')),
+        password: z.string().min(1, t('passwordRequired')),
     });
     type FormData = z.infer<typeof schema>;
 

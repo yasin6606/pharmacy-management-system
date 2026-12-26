@@ -30,7 +30,7 @@ export class BranchesController {
 
     delete = asyncHandler(async (req: Request, res: Response) => {
         await this.branchesService.delete(req.params.id);
-        res.json({success: true, message: 'Branch deleted'});
+        res.json({success: true, data: true, message: 'Branch deleted'});
     });
 
     toggleFranchise = asyncHandler(async (req: Request, res: Response) => {

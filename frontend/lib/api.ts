@@ -1,5 +1,6 @@
 import axios from 'axios';
 import {clientLog} from '@/lib/logger';
+import {uuid} from '@/lib/uuid';
 
 let API_URL = '';
 
@@ -60,10 +61,7 @@ api.interceptors.request.use((config) => {
     }
     // Correlate with backend request logs when possible
     if (config.headers && !config.headers['x-request-id']) {
-        config.headers['x-request-id'] =
-            typeof crypto !== 'undefined' && crypto.randomUUID
-                ? crypto.randomUUID()
-                : `${Date.now()}`;
+        config.headers['x-request-id'] = uuid();
     }
     return config;
 });

@@ -20,7 +20,6 @@ import {Pagination} from "@/components/ui/Pagination";
 export default function BranchesPage() {
     const t = useTranslations('branches');
     const commonT = useTranslations('common');
-    const msgT = useTranslations('messages');
     const {canManageBranches} = useRole();
 
     const [branches, setBranches] = useState<Branch[]>([]);
@@ -28,8 +27,6 @@ export default function BranchesPage() {
     const [modalOpen, setModalOpen] = useState(false);
     const [editingBranch, setEditingBranch] = useState<Branch | null>(null);
     const [deleteConfirm, setDeleteConfirm] = useState<Branch | null>(null);
-    const [submitting, setSubmitting] = useState(false);
-    const [error, setError] = useState<string | null>(null);
     const [page, setPage] = useState<number>(1);
     const [totalPages, setTotalPages] = useState<number>(1);
     const limit: number = 10;
@@ -38,20 +35,15 @@ export default function BranchesPage() {
 
     const fetchBranches = async (currentPage: number = 1) => {
         setLoading(true);
-        try {
-            const params: PaginationParams = {page: currentPage, limit};
-            const data = await get<PaginatedResponse<Branch>>('/branches', {params});
+        const params: PaginationParams = {page: currentPage, limit};
+        const data = await get<PaginatedResponse<Branch>>('/branches', {params});
 
-            if (data) {
-                setBranches(data.items);
-                setPage(data.page);
-                setTotalPages(data.totalPages);
-            }
-        } catch (err) {
-            setError(msgT('error'));
-        } finally {
-            setLoading(false);
+        if (data) {
+            setBranches(data.items);
+            setPage(data.page);
+            setTotalPages(data.totalPages);
         }
+        setLoading(false);
     };
 
     useEffect(() => {
@@ -59,13 +51,9 @@ export default function BranchesPage() {
     }, []);
 
     const handleDelete = async (id: string) => {
-        try {
-            await del(`/branches/${id}`);
-            setBranches(branches.filter(b => b.id !== id));
-            setDeleteConfirm(null);
-        } catch (err) {
-            setError(msgT('error'));
-        }
+        if ((await del(`/branches/${id}`)) === undefined) return;
+        setDeleteConfirm(null);
+        fetchBranches(branches.length === 1 && page > 1 ? page - 1 : page);
     };
 
     const openEdit = (branch: Branch) => {
@@ -215,7 +203,7 @@ export default function BranchesPage() {
 // ====================== Branch Form Modal ======================
 
 const branchSchema = z.object({
-    name: z.string().min(1, 'Name is required'),
+    name: z.string().min(1),
     address: z.string().optional(),
     isWarehouse: z.boolean().optional()
 });
@@ -235,10 +223,9 @@ function BranchFormModal({
 }) {
     const t = useTranslations('branches');
     const commonT = useTranslations('common');
-    const msgT = useTranslations('messages');
+    const v = useTranslations('validation');
 
     const [submitting, setSubmitting] = useState(false);
-    const [error, setError] = useState<string | null>(null);
 
     const {put, post} = useApi();
 
@@ -272,16 +259,12 @@ function BranchFormModal({
 
     const onSubmit = async (data: BranchFormData) => {
         setSubmitting(true);
-        setError(null);
         try {
-            if (branch) {
-                await put(`/branches/${branch.id}`, data);
-            } else {
-                await post('/branches', data);
-            }
-            onSuccess();
-        } catch (err: any) {
-            setError(err.response?.data?.message || msgT('error'));
+            const result = branch
+                ? await put(`/branches/${branch.id}`, data)
+                : await post('/branches', data);
+            // On failure useApi has shown the reason; keep the form open with its values
+            if (result !== undefined) onSuccess();
         } finally {
             setSubmitting(false);
         }
@@ -290,16 +273,15 @@ function BranchFormModal({
     return (
         <Modal open={open} onClose={onClose} title={branch ? t('editBranch') : t('addBranch')}>
             <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-                {error && <p className="text-sm text-red-500">{error}</p>}
                 <Input
                     label={t('branchName')}
                     {...register('name')}
-                    error={errors.name?.message}
+                    error={errors.name && v('required')}
                 />
                 <Input
                     label={t('address')}
                     {...register('address')}
-                    error={errors.address?.message}
+                    error={errors.address && v('invalid')}
                 />
                 <div className="flex items-center gap-2">
                     <input

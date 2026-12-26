@@ -1,4 +1,4 @@
-import {Entity, PrimaryGeneratedColumn, Column, ManyToOne, JoinColumn, CreateDateColumn} from 'typeorm';
+import {Entity, PrimaryGeneratedColumn, Column, ManyToOne, JoinColumn, CreateDateColumn, Index} from 'typeorm';
 import {DrugBatch} from '../../inventory/entities/DrugBatch';
 import {Employee} from '../../employees/entities/Employee';
 import {Branch} from '../../branches/entities/Branch';
@@ -64,6 +64,7 @@ export class SaleTransaction {
     @Column({name: 'prescription_ref', type: 'varchar', nullable: true})
     prescriptionRef: string | null;
 
+    @Index('IDX_sales_transactions_basket_id')
     @Column({name: 'basket_id', type: 'uuid', nullable: true})
     basketId: string | null;
 
@@ -89,6 +90,7 @@ export class SaleTransaction {
     @Column({name: 'customer_phone', type: 'varchar', nullable: true})
     customerPhone: string | null;
 
+    @Index('IDX_sales_transactions_pos_reference')
     @Column({name: 'pos_reference', type: 'varchar', nullable: true})
     posReference: string | null;
 

@@ -127,7 +127,7 @@ cd pharmacy-management-system/infrastructure
 cp .env.example .env
 # set POSTGRES_PASSWORD, JWT_SECRET
 # set CORS_ORIGIN to your browser origin(s), e.g. http://localhost
-# first schema: TYPEORM_SYNCHRONIZE=true once, then false + migrations
+# keep TYPEORM_SYNCHRONIZE=false: the backend runs migrations at startup
 docker compose up --build -d
 ```
 
@@ -137,7 +137,7 @@ docker compose up --build -d
 | Health | http://localhost/health |
 | API | http://localhost/api/v1 |
 
-After first boot with synchronize, prefer:
+Migrations run when the backend starts. To run them by hand:
 
 ```bash
 cd ../backend && npm run migration:run
@@ -147,6 +147,7 @@ Rebuild after pulls:
 
 ```bash
 docker compose up -d --build backend frontend
+docker compose restart nginx
 ```
 
 ### Local dev
@@ -176,7 +177,7 @@ See `.env.example`.
 | `JWT_SECRET` | yes | Token signing secret |
 | `JWT_EXPIRES_IN` | no | Default **`8h`** |
 | `CORS_ORIGIN` | recommended | Comma-separated browser origins |
-| `TYPEORM_SYNCHRONIZE` | bootstrap only | Prefer `false` + migrations in prod |
+| `TYPEORM_SYNCHRONIZE` | no | Keep `false` in prod; migrations run at startup |
 | `REDIS_URL` | no | Shared rate limits |
 | `HTTP_PORT` | no | Nginx host port (default 80) |
 

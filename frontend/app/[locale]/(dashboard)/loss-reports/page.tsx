@@ -1,7 +1,8 @@
 // app/[locale]/(dashboard)/loss-reports/page.tsx
 'use client';
 import {useEffect, useState} from 'react';
-import {useTranslations} from 'next-intl';
+import {useLocale, useTranslations} from 'next-intl';
+import {formatDate} from '@/lib/date';
 import {useApi} from '@/hooks/useAPI';
 import {useRole} from '@/hooks/useRole';
 import {LossReport, PaginatedResponse} from '@/types';
@@ -16,6 +17,7 @@ import {AlertTriangle} from 'lucide-react';
 
 export default function LossReportsPage() {
     const t = useTranslations('lossReports');
+    const locale = useLocale() as 'fa' | 'en';
     const commonT = useTranslations('common');
 
     const {canApproveLoss} = useRole();
@@ -98,7 +100,7 @@ export default function LossReportsPage() {
                                         {reports.map((report) => (
                                             <TableRow key={report.id}>
                                                 <TableCell className="whitespace-nowrap text-xs sm:text-sm">
-                                                    {new Date(report.createdAt).toLocaleDateString()}
+                                                    {formatDate(report.createdAt, locale)}
                                                 </TableCell>
                                                 <TableCell className="text-xs sm:text-sm">
                                                     {report.drug?.name || '—'}

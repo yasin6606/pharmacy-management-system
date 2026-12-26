@@ -103,6 +103,16 @@ describe('authMiddleware', () => {
         expect(err.statusCode).toBe(401);
     });
 
+    it('does not report a database outage as an invalid token', async () => {
+        const outage = new Error('connect ECONNREFUSED');
+        sessionRepo.findOne.mockRejectedValue(outage);
+        const token = signToken({userId: 'u-1', role: 'manager', branchId: 'b-1', sessionId: 's-1'});
+        const next = jest.fn();
+        const req = {headers: {authorization: `Bearer ${token}`}, cookies: {}} as any;
+        await authMiddleware(req as Request, {} as Response, next as NextFunction);
+        expect(next).toHaveBeenCalledWith(outage);
+    });
+
     it('rejects invalid token', async () => {
         const next = jest.fn();
         const req = {

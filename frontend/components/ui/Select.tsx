@@ -1,5 +1,6 @@
 'use client';     // ← important for useId
 import {forwardRef, SelectHTMLAttributes, useId} from 'react';
+import {useTranslations} from 'next-intl';
 import {cn} from '@/lib/utils';
 
 export interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
@@ -11,6 +12,7 @@ export interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
 
 const Select = forwardRef<HTMLSelectElement, SelectProps>(
     ({className, options, error, label, id, ...props}, ref) => {
+        const t = useTranslations('common');
         const generatedId = useId();
         const selectId = id || generatedId;
 
@@ -35,9 +37,11 @@ const Select = forwardRef<HTMLSelectElement, SelectProps>(
                     aria-describedby={error ? `${selectId}-error` : undefined}
                     {...props}
                 >
-                    <option value="" disabled hidden>
-                        {props.placeholder || 'Select...'}
-                    </option>
+                    {!options.some((opt) => opt.value === '') && (
+                        <option value="" disabled hidden>
+                            {props.placeholder || t('selectPlaceholder')}
+                        </option>
+                    )}
                     {options.map((opt) => (
                         <option key={opt.value} value={opt.value}>
                             {opt.label}

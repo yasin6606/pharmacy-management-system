@@ -1,5 +1,8 @@
 @import 'tailwindcss';
 
+/* Tailwind v4 ignores darkMode in tailwind.config.js: follow the app's theme toggle, not the OS */
+@custom-variant dark (&:where(.dark, .dark *));
+
 /*
  * Professional glass UI — pharmacy operations
  * - High readability (solid text on frosted surfaces)

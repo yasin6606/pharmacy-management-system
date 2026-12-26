@@ -88,7 +88,6 @@ POSTGRES_PASSWORD=use-a-long-random-password
 JWT_SECRET=use-another-long-random-string
 JWT_EXPIRES_IN=8h
 CORS_ORIGIN=http://YOUR_PUBLIC_IP
-# After first successful schema bootstrap:
 TYPEORM_SYNCHRONIZE=false
 HTTP_PORT=80
 ```
@@ -96,7 +95,7 @@ HTTP_PORT=80
 Notes:
 
 - Set `CORS_ORIGIN` to the URL users type in the browser (include `https://your.domain` when TLS is enabled).
-- Prefer migrations (`backend/src/migrations/BaselinePharmacyOps`) over long-term `TYPEORM_SYNCHRONIZE=true`.
+- Keep `TYPEORM_SYNCHRONIZE=false`; the backend creates and upgrades the schema with migrations at startup.
 
 ---
 
@@ -151,7 +150,7 @@ docker compose -f ~/pharmacy-management-system/infrastructure/docker-compose.yam
 docker compose -f .../docker-compose.yaml logs -f --tail=100 backend
 
 cd ~/pharmacy-management-system && git pull
-cd infrastructure && docker compose up --build -d
+cd infrastructure && docker compose up --build -d && docker compose restart nginx
 
 docker compose down          # keep data
 docker compose down -v       # wipe DB (destructive)

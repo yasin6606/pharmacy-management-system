@@ -9,7 +9,9 @@ import {Input} from '@/components/ui/Input';
 import {Button} from '@/components/ui/Button';
 import {Select} from '@/components/ui/Select';
 import {Spinner} from '@/components/ui/Spinner';
-import {Branch, PaginatedResponse, User} from '@/types';
+import {Branch, User} from '@/types';
+import {fetchAllPages} from '@/lib/fetchAllPages';
+import {isValidPassword} from '@/lib/passwordPolicy';
 import {useApi} from '@/hooks/useAPI';
 import type {SubmitHandler} from 'react-hook-form';
 
@@ -27,14 +29,17 @@ export function EmployeeForm({employee, onSuccess, onCancel}: EmployeeFormProps)
     const [branches, setBranches] = useState<Branch[]>([]);
     const [loadingBranches, setLoadingBranches] = useState(true);
     const [submitting, setSubmitting] = useState(false);
-    const limit: number = 10;
 
     const {get, post, put} = useApi();
 
     // Schema – currentBranchId is optional string, no transform
     const schema = z.object({
         email: z.string().email(t('invalidEmail')),
-        password: z.string().optional(),
+        // Blank keeps the current password when editing; a new employee needs one
+        password: z
+            .string()
+            .optional()
+            .refine((value) => (value ? isValidPassword(value) : Boolean(employee)), t('passwordMinLength')),
         fullName: z.string().min(1, t('fullNameRequired')),
         role: z.enum(['junior', 'senior', 'manager', 'accountant']),
         currentBranchId: z.string().optional(),
@@ -60,16 +65,9 @@ export function EmployeeForm({employee, onSuccess, onCancel}: EmployeeFormProps)
     });
 
     useEffect(() => {
-        const loadBranches = async (currentPage: number = 1) => {
-            const params = {page: currentPage, limit};
-            const data = await get<PaginatedResponse<Branch>>('/branches', {params});
-
-            if (data) setBranches(data.items);
-
-            setLoadingBranches(false);
-        };
-
-        loadBranches();
+        fetchAllPages<Branch>(get, '/branches')
+            .then((items) => items && setBranches(items))
+            .finally(() => setLoadingBranches(false));
     }, [get]);
 
     useEffect(() => {
@@ -86,13 +84,6 @@ export function EmployeeForm({employee, onSuccess, onCancel}: EmployeeFormProps)
 
     const onSubmit: SubmitHandler<FormData> = async (data) => {
         setSubmitting(true);
-
-        // Require password for new employees
-        if (!employee && !data.password) {
-            setSubmitting(false);
-            alert(t('passwordMinLength'));
-            return;
-        }
 
         const payload: any = {...data};
 
@@ -173,7 +164,7 @@ export function EmployeeForm({employee, onSuccess, onCancel}: EmployeeFormProps)
                         label={t('branchAssignment')}
                         options={branchOptions}
                         value={field.value ?? ''}
-                        onChange={(e) => field.onChange(e.target.value === '' ? undefined : e.target.value)}
+                        onChange={(e) => field.onChange(e.target.value)}
                         error={errors.currentBranchId?.message}
                     />
                 )}

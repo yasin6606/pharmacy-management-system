@@ -1,4 +1,5 @@
-import {Between, In, Repository} from 'typeorm';
+import {isExpired} from '../inventory/expiry';
+import {Between, EntityManager, In, Repository} from 'typeorm';
 import {AppDataSource} from '../../core/config/database';
 import {AppError} from '../../core/errors/AppError';
 import {CashShift} from '../shifts/entities/CashShift';
@@ -15,12 +16,34 @@ import {ControlledDrugLog} from '../inventory/entities/ControlledDrugLog';
 import {SaleTransaction} from '../sales/entities/SaleTransaction';
 import {toPaginatedResult} from '../../core/utils/pagination';
 import {logger} from '../../core/logger/logger';
+import {Branch} from '../branches/entities/Branch';
+import {
+    nonNegativeAmount,
+    pageArgs,
+    positiveInt,
+    requireId,
+    validDate,
+} from '../inventory/validators';
+
+const SEVERITIES = ['mild', 'moderate', 'severe'];
+
+/** Usable units per drug across all batches of a branch. */
+function usableStockByDrug(batches: DrugBatch[]) {
+    const byDrug = new Map<string, {drug: Drug; batchId: string; total: number}>();
+    for (const b of batches) {
+        if (!b.drug) continue;
+        const cur = byDrug.get(b.drugId) ?? {drug: b.drug, batchId: b.id, total: 0};
+        if (!isExpired(b)) cur.total += b.count;
+        byDrug.set(b.drugId, cur);
+    }
+    return [...byDrug.values()];
+}
 
 function requireBranchId(branchId?: string | null): string {
     if (!branchId?.trim()) {
         throw AppError.badRequest('Branch is required. Assign a branch to your account or pass branchId.');
     }
-    return branchId.trim();
+    return branchId.trim().toLowerCase();
 }
 
 export class OpsService {
@@ -47,6 +70,8 @@ export class OpsService {
     }
 
     // ---- Audit ----
+    /** Pass the transaction's manager when auditing inside one: a second connection
+     *  taken while holding the first can exhaust the pool and hang the API. */
     async writeAudit(input: {
         actorId?: string | null;
         actorEmail?: string | null;
@@ -55,8 +80,9 @@ export class OpsService {
         entityId?: string;
         metadata?: Record<string, unknown>;
         ipAddress?: string;
-    }) {
-        const row = this.audit().create({
+    }, manager?: EntityManager) {
+        const repo = manager ? manager.getRepository(AuditLog) : this.audit();
+        const row = repo.create({
             actorId: input.actorId ?? null,
             actorEmail: input.actorEmail ?? null,
             action: input.action,
@@ -65,84 +91,121 @@ export class OpsService {
             metadata: input.metadata ?? null,
             ipAddress: input.ipAddress ?? null,
         });
-        return this.audit().save(row);
+        return repo.save(row);
     }
 
     async listAudit(page = 1, limit = 50, action?: string) {
         const where = action ? {action} : {};
+        const paging = pageArgs(page, limit);
         const [items, total] = await this.audit().findAndCount({
             where,
             order: {createdAt: 'DESC'},
-            skip: (page - 1) * limit,
-            take: limit,
+            skip: paging.skip,
+            take: paging.limit,
         });
-        return toPaginatedResult(items, total, page, limit);
+        return toPaginatedResult(items, total, paging.page, paging.limit);
     }
 
     // ---- Shifts ----
-    async openShift(branchId: string, employeeId: string, openingFloat = 0) {
+    async openShift(branchId: string, employeeId: string, openingFloat: unknown = 0) {
         const bid = requireBranchId(branchId);
         if (!employeeId) throw AppError.unauthorized();
-        const open = await this.shifts().findOne({where: {branchId: bid, status: 'open'}});
-        if (open) throw AppError.conflict('An open shift already exists for this branch');
-        const shift = this.shifts().create({
-            branchId: bid,
-            openedById: employeeId,
-            openingFloat: Math.round(openingFloat),
-            status: 'open',
+        const float = nonNegativeAmount(openingFloat ?? 0, 'openingFloat');
+
+        return AppDataSource.transaction(async (manager) => {
+            // The branch row is the mutex: two parallel opens must not both succeed.
+            // NO KEY: a full lock would deadlock with foreign-key checks on the branch.
+            const branch = await manager.findOne(Branch, {
+                where: {id: bid},
+                lock: {mode: 'for_no_key_update'},
+            });
+            if (!branch) throw AppError.notFound('Branch not found');
+
+            const open = await manager.findOne(CashShift, {where: {branchId: bid, status: 'open'}});
+            if (open) throw AppError.conflict('An open shift already exists for this branch');
+
+            const saved = await manager.save(
+                manager.create(CashShift, {
+                    branchId: bid,
+                    openedById: employeeId,
+                    openingFloat: float,
+                    status: 'open',
+                })
+            );
+            await this.writeAudit(
+                {
+                    actorId: employeeId,
+                    action: 'shift.open',
+                    entityType: 'CashShift',
+                    entityId: saved.id,
+                    metadata: {branchId: bid, openingFloat: float},
+                },
+                manager
+            );
+            return saved;
         });
-        const saved = await this.shifts().save(shift);
-        await this.writeAudit({
-            actorId: employeeId,
-            action: 'shift.open',
-            entityType: 'CashShift',
-            entityId: saved.id,
-            metadata: {branchId: bid, openingFloat},
-        });
-        return saved;
     }
 
     async closeShift(
         shiftId: string,
-        employeeId: string,
-        closingCashCounted: number,
+        actor: {userId: string; role: string; branchId?: string},
+        closingCashCounted: unknown,
         notes?: string
     ) {
-        const shift = await this.shifts().findOne({where: {id: shiftId}});
-        if (!shift) throw AppError.notFound('Shift not found');
-        if (shift.status !== 'open') throw AppError.badRequest('Shift is already closed');
+        const id = requireId(shiftId, 'id');
+        const counted = nonNegativeAmount(closingCashCounted, 'closingCashCounted');
 
-        const start = shift.openedAt;
-        const end = new Date();
-        const sales = await AppDataSource.getRepository(SaleTransaction).find({
-            where: {
-                branchId: shift.branchId,
-                paymentMethod: 'cash',
-                soldDate: Between(start, end) as any,
-            },
+        return AppDataSource.transaction(async (manager) => {
+            const shift = await manager.findOne(CashShift, {
+                where: {id},
+                lock: {mode: 'pessimistic_write'},
+            });
+            if (!shift) throw AppError.notFound('Shift not found');
+            const crossBranch = actor.role === 'manager' || actor.role === 'accountant';
+            if (!crossBranch && shift.branchId !== actor.branchId) {
+                throw AppError.forbidden('This shift belongs to another branch');
+            }
+            if (shift.status !== 'open') throw AppError.badRequest('Shift is already closed');
+
+            const end = new Date();
+            const sales = await manager.find(SaleTransaction, {
+                where: {
+                    branchId: shift.branchId,
+                    paymentMethod: 'cash',
+                    soldDate: Between(shift.openedAt, end) as any,
+                },
+            });
+            // Derived rather than read from patientShareAmount: a share of 0 is valid for
+            // fully insured lines, but is also the column default on older rows.
+            const cashSales = sales.reduce(
+                (sum, r) =>
+                    sum +
+                    Number(r.totalPrice || 0) -
+                    Number(r.insuranceCoverageAmount || 0) +
+                    Number(r.franchiseFee || 0),
+                0
+            );
+            const expected = Math.round(Number(shift.openingFloat) + cashSales);
+            shift.closedAt = end;
+            shift.closedById = actor.userId;
+            shift.closingCashCounted = counted;
+            shift.expectedCash = expected;
+            shift.variance = counted - expected;
+            shift.notes = notes ?? null;
+            shift.status = 'closed';
+            const saved = await manager.save(shift);
+            await this.writeAudit(
+                {
+                    actorId: actor.userId,
+                    action: 'shift.close',
+                    entityType: 'CashShift',
+                    entityId: saved.id,
+                    metadata: {expected, counted, variance: saved.variance},
+                },
+                manager
+            );
+            return saved;
         });
-        const cashSales = sales.reduce(
-            (s, r) => s + Number(r.patientShareAmount || r.totalPrice || 0),
-            0
-        );
-        const expected = Math.round(Number(shift.openingFloat) + cashSales);
-        const counted = Math.round(Number(closingCashCounted) || 0);
-        shift.closedAt = end;
-        shift.closedById = employeeId;
-        shift.closingCashCounted = counted;
-        shift.expectedCash = expected;
-        shift.variance = counted - expected;
-        shift.notes = notes ?? null;
-        shift.status = 'closed';
-        const saved = await this.shifts().save(shift);
-        await this.writeAudit({
-            actorId: employeeId,
-            action: 'shift.close',
-            entityType: 'CashShift',
-            entityId: saved.id,
-            metadata: {expected, counted, variance: saved.variance},
-        });
-        return saved;
     }
 
     async currentShift(branchId: string) {
@@ -152,31 +215,36 @@ export class OpsService {
 
     async listShifts(branchId: string, page = 1, limit = 20) {
         const bid = requireBranchId(branchId);
+        const paging = pageArgs(page, limit);
         const [items, total] = await this.shifts().findAndCount({
             where: {branchId: bid},
             order: {openedAt: 'DESC'},
-            skip: (page - 1) * limit,
-            take: limit,
+            skip: paging.skip,
+            take: paging.limit,
         });
-        return toPaginatedResult(items, total, page, limit);
+        return toPaginatedResult(items, total, paging.page, paging.limit);
     }
 
     // ---- Invoice numbers ----
     async nextInvoiceNumber(branchId: string, year = new Date().getFullYear()) {
         const bid = requireBranchId(branchId);
         return AppDataSource.transaction(async (manager) => {
-            let seq = await manager.findOne(InvoiceSequence, {
+            // branch_id has no foreign key here, so an unknown branch must be refused
+            if (!(await manager.findOne(Branch, {where: {id: bid}}))) {
+                throw AppError.notFound('Branch not found');
+            }
+            // Create the row if needed without failing when a parallel request wins
+            await manager
+                .createQueryBuilder()
+                .insert()
+                .into(InvoiceSequence)
+                .values({branchId: bid, year, lastNumber: 0, prefix: `INV-${year}-`})
+                .orIgnore()
+                .execute();
+            const seq = await manager.findOneOrFail(InvoiceSequence, {
                 where: {branchId: bid, year},
                 lock: {mode: 'pessimistic_write'},
             });
-            if (!seq) {
-                seq = manager.create(InvoiceSequence, {
-                    branchId: bid,
-                    year,
-                    lastNumber: 0,
-                    prefix: `INV-${year}-`,
-                });
-            }
             seq.lastNumber += 1;
             await manager.save(seq);
             const number = `${seq.prefix ?? ''}${String(seq.lastNumber).padStart(6, '0')}`;
@@ -186,7 +254,10 @@ export class OpsService {
 
     // ---- Clinical interactions & allergy check ----
     async checkInteractions(drugIds: string[]) {
-        const unique = [...new Set(drugIds.filter(Boolean))];
+        if (!Array.isArray(drugIds)) throw AppError.badRequest('drugIds must be an array');
+        const unique = [
+            ...new Set(drugIds.filter(Boolean).map((id) => requireId(id, 'drugId').toLowerCase())),
+        ];
         if (unique.length < 2) return [];
         const pairs = await this.interactions().find({
             where: [{drugAId: In(unique)}, {drugBId: In(unique)}] as any,
@@ -202,18 +273,28 @@ export class OpsService {
         severity: 'mild' | 'moderate' | 'severe';
         description: string;
     }) {
-        const [a, b] = [data.drugAId, data.drugBId].sort();
+        const [a, b] = [
+            requireId(data.drugAId, 'drugAId').toLowerCase(),
+            requireId(data.drugBId, 'drugBId').toLowerCase(),
+        ].sort();
+        if (a === b) throw AppError.badRequest('An interaction needs two different drugs');
+        if (!SEVERITIES.includes(data.severity)) {
+            throw AppError.badRequest('severity must be mild, moderate or severe');
+        }
+        const description = String(data.description ?? '').trim();
+        if (!description) throw AppError.badRequest('description is required');
+
         let row = await this.interactions().findOne({where: {drugAId: a, drugBId: b}});
         if (!row) {
             row = this.interactions().create({
                 drugAId: a,
                 drugBId: b,
                 severity: data.severity,
-                description: data.description,
+                description,
             });
         } else {
             row.severity = data.severity;
-            row.description = data.description;
+            row.description = description;
         }
         return this.interactions().save(row);
     }
@@ -223,23 +304,33 @@ export class OpsService {
         input: Partial<Prescription> & {branchId: string; recordedById: string}
     ) {
         const branchId = requireBranchId(input.branchId);
+        const lines = input.lines ?? [];
+        if (!Array.isArray(lines)) throw AppError.badRequest('lines must be an array');
+        // Copy known fields only: an `id` in the body would overwrite that prescription
         const row = this.prescriptions().create({
-            ...input,
+            externalRef: input.externalRef,
+            doctorName: input.doctorName,
+            doctorLicense: input.doctorLicense,
+            issuedAt: input.issuedAt,
+            customerId: input.customerId,
+            notes: input.notes,
+            recordedById: input.recordedById,
             branchId,
-            lines: input.lines ?? [],
+            lines,
         });
         return this.prescriptions().save(row);
     }
 
     async listPrescriptions(branchId: string, page = 1, limit = 20) {
         const bid = requireBranchId(branchId);
+        const paging = pageArgs(page, limit);
         const [items, total] = await this.prescriptions().findAndCount({
             where: {branchId: bid},
             order: {createdAt: 'DESC'},
-            skip: (page - 1) * limit,
-            take: limit,
+            skip: paging.skip,
+            take: paging.limit,
         });
-        return toPaginatedResult(items, total, page, limit);
+        return toPaginatedResult(items, total, paging.page, paging.limit);
     }
 
     // ---- Barcode lookup ----
@@ -268,19 +359,19 @@ export class OpsService {
         });
         const soon = new Date();
         soon.setDate(soon.getDate() + days);
-        const lowStock = batches.filter(
-            (b) => b.drug && b.count > 0 && b.count <= (b.drug.minStockLevel || 0)
+        const lowStock = usableStockByDrug(batches).filter(
+            ({drug, total}) => drug.minStockLevel > 0 && total <= drug.minStockLevel
         );
         const nearExpiry = batches.filter(
             (b) => b.count > 0 && new Date(b.expirationDate) <= soon
         );
         return {
-            lowStock: lowStock.map((b) => ({
-                batchId: b.id,
-                drugId: b.drugId,
-                drugName: b.drug?.name,
-                count: b.count,
-                minStockLevel: b.drug?.minStockLevel,
+            lowStock: lowStock.map(({drug, batchId, total}) => ({
+                batchId,
+                drugId: drug.id,
+                drugName: drug.name,
+                count: total,
+                minStockLevel: drug.minStockLevel,
             })),
             nearExpiry: nearExpiry.map((b) => ({
                 batchId: b.id,
@@ -339,28 +430,52 @@ export class OpsService {
         }>;
     }) {
         const branchId = requireBranchId(input.branchId);
-        if (!input.lines?.length) throw AppError.badRequest('At least one receipt line required');
+        if (!Array.isArray(input.lines) || !input.lines.length) {
+            throw AppError.badRequest('At least one receipt line required');
+        }
+        // Validate every line before writing anything
+        const lines = input.lines.map((line, i) => {
+            const at = `Line ${i + 1}`;
+            const purchasePrice = nonNegativeAmount(line?.purchasePrice, `${at}: purchasePrice`);
+            validDate(line.expirationDate, `${at}: expirationDate`);
+            return {
+                drugId: requireId(line.drugId, `${at}: drugId`),
+                quantity: positiveInt(line.quantity, `${at}: quantity`),
+                purchasePrice,
+                sellingPrice: nonNegativeAmount(
+                    line.sellingPrice ?? purchasePrice,
+                    `${at}: sellingPrice`
+                ),
+                expirationDate: line.expirationDate,
+                batchNote: line.batchNote,
+            };
+        });
+
         return AppDataSource.transaction(async (manager) => {
+            const drugIds = [...new Set(lines.map((l) => l.drugId))];
+            if ((await manager.count(Drug, {where: {id: In(drugIds)}})) !== drugIds.length) {
+                throw AppError.notFound('Drug not found');
+            }
+
             const receipt = manager.create(GoodsReceipt, {
                 branchId,
                 receivedById: input.receivedById,
                 purchaseOrderId: input.purchaseOrderId ?? null,
                 notes: input.notes ?? null,
-                lines: input.lines,
+                lines,
             });
             await manager.save(receipt);
 
-            for (const line of input.lines) {
-                if (line.quantity <= 0) continue;
+            for (const line of lines) {
                 const batch = manager.create(DrugBatch, {
                     drugId: line.drugId,
                     branchId,
                     count: line.quantity,
-                    purchasePrice: Math.round(line.purchasePrice),
-                    sellingPrice: Math.round(line.sellingPrice ?? line.purchasePrice),
+                    purchasePrice: line.purchasePrice,
+                    sellingPrice: line.sellingPrice,
                     expirationDate: new Date(line.expirationDate),
                     isOffer: false,
-                } as any);
+                });
                 const savedBatch = await manager.save(batch);
                 const movement = manager.create(StockMovement, {
                     drugBatchId: savedBatch.id,
@@ -369,17 +484,20 @@ export class OpsService {
                     toBranchId: branchId,
                     performedById: input.receivedById,
                     note: line.batchNote || 'Goods receipt',
-                } as any);
+                });
                 await manager.save(movement);
             }
 
-            await this.writeAudit({
-                actorId: input.receivedById,
-                action: 'purchasing.goods_receipt',
-                entityType: 'GoodsReceipt',
-                entityId: receipt.id,
-                metadata: {lines: input.lines.length, branchId},
-            });
+            await this.writeAudit(
+                {
+                    actorId: input.receivedById,
+                    action: 'purchasing.goods_receipt',
+                    entityType: 'GoodsReceipt',
+                    entityId: receipt.id,
+                    metadata: {lines: lines.length, branchId},
+                },
+                manager
+            );
 
             return receipt;
         });
@@ -398,8 +516,11 @@ export class OpsService {
     }) {
         const branchId = requireBranchId(input.branchId);
         const repo = AppDataSource.getRepository(ControlledDrugLog);
+        // Copy known fields only: an `id` in the body would rewrite that log entry
         const row = repo.create({
-            ...input,
+            drugId: requireId(input.drugId, 'drugId'),
+            quantity: positiveInt(input.quantity, 'Quantity'),
+            dispensedById: input.dispensedById,
             branchId,
             patientName: input.patientName ?? null,
             prescriptionRef: input.prescriptionRef ?? null,
@@ -411,15 +532,16 @@ export class OpsService {
 
     async listControlledLogs(branchId: string, page = 1, limit = 50) {
         const bid = requireBranchId(branchId);
+        const paging = pageArgs(page, limit);
         const repo = AppDataSource.getRepository(ControlledDrugLog);
         const [items, total] = await repo.findAndCount({
             where: {branchId: bid},
             order: {createdAt: 'DESC'},
-            skip: (page - 1) * limit,
-            take: limit,
+            skip: paging.skip,
+            take: paging.limit,
             relations: ['drug'],
         });
-        return toPaginatedResult(items, total, page, limit);
+        return toPaginatedResult(items, total, paging.page, paging.limit);
     }
 
     // ---- Accounting export (simple CSV rows) ----
@@ -461,13 +583,6 @@ export class OpsService {
             where: {branchId: bid},
             relations: ['drug'],
         });
-        const byDrug = new Map<string, {drug: Drug; total: number}>();
-        for (const b of batches) {
-            if (!b.drug) continue;
-            const cur = byDrug.get(b.drugId) || {drug: b.drug, total: 0};
-            cur.total += b.count;
-            byDrug.set(b.drugId, cur);
-        }
         const suggestions: Array<{
             drugId: string;
             name: string;
@@ -475,7 +590,7 @@ export class OpsService {
             minStockLevel: number;
             suggestedOrderQty: number;
         }> = [];
-        for (const {drug, total} of byDrug.values()) {
+        for (const {drug, total} of usableStockByDrug(batches)) {
             const min = drug.minStockLevel || 0;
             if (min > 0 && total < min) {
                 suggestions.push({

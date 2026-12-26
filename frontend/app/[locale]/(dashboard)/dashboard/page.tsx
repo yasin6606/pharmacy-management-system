@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import {DrugBatch, LossReport, PaginatedResponse, Sale} from '@/types';
 import {cn} from '@/lib/utils';
+import {localDateString, formatDate, formatTime} from '@/lib/date';
 import {formatIRR} from '@/lib/currency';
 
 type CatalogStats = {totalDrugs: number; totalBatches: number; totalUnits: number};
@@ -30,7 +31,7 @@ export default function DashboardPage() {
     const commonT = useTranslations('common');
     const locale = useLocale() as 'fa' | 'en';
     const {user} = useAuth();
-    const {canAdjustStock} = useRole();
+    const {canAdjustStock, canManageEmployees} = useRole();
     const {get} = useApi();
     const router = useRouter();
 
@@ -49,7 +50,7 @@ export default function DashboardPage() {
         setLoading(true);
         try {
             const branchId = user?.currentBranchId;
-            const today = new Date().toISOString().split('T')[0];
+            const today = localDateString();
 
             const catalog = await get<CatalogStats>('/inventory/catalog/stats');
             const totalDrugs = catalog?.totalDrugs ?? 0;
@@ -117,7 +118,7 @@ export default function DashboardPage() {
                         {t('welcome')}, {user?.fullName}
                     </h1>
                     <p className="text-[var(--color-muted-foreground)] text-xs sm:text-sm mt-0.5">
-                        {new Date().toLocaleDateString(undefined, {
+                        {formatDate(new Date(), locale, {
                             weekday: 'long',
                             month: 'long',
                             day: 'numeric',
@@ -194,10 +195,7 @@ export default function DashboardPage() {
                                     {recentSales.map((sale) => (
                                         <TableRow key={sale.id}>
                                             <TableCell className="whitespace-nowrap">
-                                                {new Date(sale.soldDate).toLocaleTimeString([], {
-                                                    hour: '2-digit',
-                                                    minute: '2-digit',
-                                                })}
+                                                {formatTime(sale.soldDate, locale)}
                                             </TableCell>
                                             <TableCell className="font-medium">
                                                 {sale.drugBatch?.drug?.name || '—'}
@@ -232,24 +230,24 @@ export default function DashboardPage() {
                             {t('reportLoss')}
                         </Button>
                         {canAdjustStock && (
-                            <>
-                                <Button
-                                    variant="outline"
-                                    className="w-full justify-start"
-                                    onClick={() => router.push('/inventory')}
-                                >
-                                    <Package className="h-4 w-4" />
-                                    {t('manageInventory')}
-                                </Button>
-                                <Button
-                                    variant="outline"
-                                    className="w-full justify-start"
-                                    onClick={() => router.push('/employees')}
-                                >
-                                    <Users className="h-4 w-4" />
-                                    {t('manageEmployees')}
-                                </Button>
-                            </>
+                            <Button
+                                variant="outline"
+                                className="w-full justify-start"
+                                onClick={() => router.push('/inventory')}
+                            >
+                                <Package className="h-4 w-4" />
+                                {t('manageInventory')}
+                            </Button>
+                        )}
+                        {canManageEmployees && (
+                            <Button
+                                variant="outline"
+                                className="w-full justify-start"
+                                onClick={() => router.push('/employees')}
+                            >
+                                <Users className="h-4 w-4" />
+                                {t('manageEmployees')}
+                            </Button>
                         )}
                     </CardContent>
                 </Card>

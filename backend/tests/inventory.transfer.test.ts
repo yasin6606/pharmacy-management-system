@@ -31,6 +31,7 @@ describe('InventoryService.transferStock', () => {
     it('rejects transfer to the same branch', async () => {
         (AppDataSource.transaction as jest.Mock).mockImplementation(async (cb) => {
             const manager = {
+                query: jest.fn(),
                 findOne: jest.fn().mockResolvedValue({
                     id: 'batch-1',
                     count: 10,
@@ -55,7 +56,9 @@ describe('InventoryService.transferStock', () => {
     it('rejects insufficient stock', async () => {
         (AppDataSource.transaction as jest.Mock).mockImplementation(async (cb) => {
             const manager = {
-                findOne: jest.fn().mockResolvedValue({
+                query: jest.fn(),
+                findOne: jest.fn().mockResolvedValue({id: 'batch-1', branchId: 'branch-a'}),
+                find: jest.fn().mockResolvedValue([{
                     id: 'batch-1',
                     count: 1,
                     branchId: 'branch-a',
@@ -64,7 +67,7 @@ describe('InventoryService.transferStock', () => {
                     isOffer: false,
                     purchasePrice: 10,
                     sellingPrice: 15,
-                }),
+                }]),
                 save: jest.fn(),
                 create: jest.fn(),
             };
@@ -93,12 +96,10 @@ describe('InventoryService.transferStock', () => {
 
         (AppDataSource.transaction as jest.Mock).mockImplementation(async (cb) => {
             const manager = {
-                findOne: jest
-                    .fn()
-                    // source batch (locked)
-                    .mockResolvedValueOnce({...sourceBatch})
-                    // destination batch does not exist yet
-                    .mockResolvedValueOnce(null),
+                query: jest.fn(),
+                findOne: jest.fn().mockResolvedValue({...sourceBatch}),
+                // no destination batch yet: only the source gets locked
+                find: jest.fn().mockResolvedValue([{...sourceBatch}]),
                 save,
                 create,
             };
@@ -119,9 +120,40 @@ describe('InventoryService.transferStock', () => {
         expect(savedSource.count).toBe(6);
     });
 
+    it('adds a numeric-string quantity instead of concatenating it', async () => {
+        const source = {id: 'batch-1', count: 10, branchId: 'branch-a', drugId: 'drug-1'};
+        const dest = {id: 'batch-2', count: 2, branchId: 'branch-b', drugId: 'drug-1'};
+        (AppDataSource.transaction as jest.Mock).mockImplementation(async (cb) =>
+            cb({
+                query: jest.fn(),
+                findOne: jest.fn().mockResolvedValue({...source}),
+                find: jest.fn().mockResolvedValue([source, dest]),
+                save: jest.fn(async (x) => x),
+                create: jest.fn(),
+            })
+        );
+
+        await service.transferStock('batch-1', 'branch-b', '3' as any, 'emp-1');
+        expect(source.count).toBe(7);
+        expect(dest.count).toBe(5);
+    });
+
+    it.each([1.5, 'abc', undefined, -1])('rejects quantity %p', async (quantity) => {
+        await expect(
+            service.transferStock('batch-1', 'branch-b', quantity as any, 'emp-1')
+        ).rejects.toMatchObject({statusCode: 400});
+    });
+
+    it('rejects a missing batch id instead of matching any batch', async () => {
+        await expect(
+            service.transferStock(undefined as any, 'branch-b', 1, 'emp-1')
+        ).rejects.toMatchObject({statusCode: 400, message: 'batchId is required'});
+    });
+
     it('throws when source batch is missing', async () => {
         (AppDataSource.transaction as jest.Mock).mockImplementation(async (cb) => {
             const manager = {
+                query: jest.fn(),
                 findOne: jest.fn().mockResolvedValue(null),
                 save: jest.fn(),
                 create: jest.fn(),

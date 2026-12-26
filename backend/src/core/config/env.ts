@@ -14,12 +14,32 @@ function requireInProduction(key: string, value: string | undefined, fallback?: 
     return fallback ?? '';
 }
 
+/**
+ * Fill in DATABASE_USERNAME / DATABASE_PASSWORD when the URL carries no credentials.
+ * Encoding them here lets operators use any character in the password.
+ */
+export function buildDatabaseUrl(
+    url: string | undefined,
+    username: string | undefined,
+    password: string | undefined
+): string | undefined {
+    if (!url || !username) return url;
+    const match = /^(postgres(?:ql)?:\/\/)([^/@]+)(\/.*)?$/.exec(url);
+    if (!match) return url; // already has credentials, or not a form we should touch
+    const credentials = [username, password ?? ''].map(encodeURIComponent).join(':');
+    return `${match[1]}${credentials}@${match[2]}${match[3] ?? ''}`;
+}
+
 export const env = {
     NODE_ENV: process.env.NODE_ENV || 'development',
     PORT: process.env.PORT || '3001',
     DATABASE_USERNAME: process.env.DATABASE_USERNAME,
     DATABASE_PASSWORD: process.env.DATABASE_PASSWORD,
-    DATABASE_URL: process.env.DATABASE_URL,
+    DATABASE_URL: buildDatabaseUrl(
+        process.env.DATABASE_URL,
+        process.env.DATABASE_USERNAME,
+        process.env.DATABASE_PASSWORD
+    ),
     JWT_SECRET: requireInProduction(
         'JWT_SECRET',
         process.env.JWT_SECRET,

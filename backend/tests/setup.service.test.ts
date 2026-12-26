@@ -21,6 +21,7 @@ describe('SetupService', () => {
         (AppDataSource.getRepository as jest.Mock).mockReturnValue(repo);
         (AppDataSource.transaction as jest.Mock).mockImplementation(async (fn) => {
             const manager = {
+                query: jest.fn(),
                 getRepository: () => repo,
             };
             return fn(manager);

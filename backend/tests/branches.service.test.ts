@@ -46,4 +46,9 @@ describe('BranchesService', () => {
         const result = await service.toggleFranchise('b1');
         expect(result.hasFranchise).toBe(true);
     });
+
+    it('delete reports a branch in use as 409', async () => {
+        repo.delete.mockRejectedValue(Object.assign(new Error('fk'), {code: '23503'}));
+        await expect(service.delete('b1')).rejects.toMatchObject({statusCode: 409});
+    });
 });

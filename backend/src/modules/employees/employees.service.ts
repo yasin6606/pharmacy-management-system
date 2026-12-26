@@ -3,8 +3,10 @@ import {Employee, EmployeeRole} from './entities/Employee';
 import {EmployeeBranchHistory} from './entities/EmployeeBranchHistory';
 import {Branch} from '../branches/entities/Branch';
 import {AppError} from '../../core/errors/AppError';
+import {isForeignKeyViolation} from '../../core/errors/dbErrors';
 import {paginate} from '../../core/utils/pagination';
 import bcrypt from 'bcryptjs';
+import {EntityManager, IsNull, Not} from 'typeorm';
 import {EmployeeSession} from '../auth/entities/EmployeeSession';
 import {BCRYPT_ROUNDS} from '../../core/utils/passwordPolicy';
 
@@ -21,18 +23,35 @@ function sanitizeEmployees(employees: Employee[]) {
 
 export class EmployeesService {
     private employeeRepo = AppDataSource.getRepository(Employee);
-    private branchRepo = AppDataSource.getRepository(Branch);
-    private historyRepo = AppDataSource.getRepository(EmployeeBranchHistory);
     private sessionRepo = AppDataSource.getRepository(EmployeeSession);
 
-    private async invalidateSessions(employeeId: string) {
-        await this.sessionRepo
-            .createQueryBuilder()
-            .update(EmployeeSession)
-            .set({logoutTime: new Date()})
-            .where('employee_id = :employeeId', {employeeId})
-            .andWhere('logout_time IS NULL')
-            .execute();
+    private async invalidateSessions(manager: EntityManager, employeeId: string) {
+        await manager.update(
+            EmployeeSession,
+            {employeeId, logoutTime: IsNull()},
+            {logoutTime: new Date()}
+        );
+    }
+
+    /** Locks the active managers so that concurrent changes cannot remove them all. */
+    private lockActiveManagers(manager: EntityManager) {
+        return manager.find(Employee, {
+            select: {id: true},
+            where: {role: EmployeeRole.MANAGER, isActive: true},
+            order: {id: 'ASC'},
+            lock: {mode: 'pessimistic_write'},
+        });
+    }
+
+    private assertNotLastManager(activeManagers: Employee[], employeeId: string) {
+        if (activeManagers.length === 1 && activeManagers[0].id === employeeId) {
+            throw new AppError('At least one active manager is required', 409);
+        }
+    }
+
+    private async reload(manager: EntityManager, id: string) {
+        const employee = await manager.findOne(Employee, {where: {id}, relations: ['currentBranch']});
+        return sanitizeEmployee(employee);
     }
 
     async create(data: Partial<Employee> & {password?: string}) {
@@ -71,7 +90,9 @@ export class EmployeesService {
     async findAllPaginated(pagination: {page?: number; limit?: number}) {
         const query = this.employeeRepo
             .createQueryBuilder('employee')
-            .leftJoinAndSelect('employee.currentBranch', 'branch');
+            .leftJoinAndSelect('employee.currentBranch', 'branch')
+            .orderBy('employee.fullName', 'ASC')
+            .addOrderBy('employee.id', 'ASC');
 
         const result = await paginate(query, pagination);
         return {
@@ -80,71 +101,89 @@ export class EmployeesService {
         };
     }
 
-    async update(id: string, data: Partial<Employee> & {password?: string; isActive?: boolean}) {
-        const employee = await this.employeeRepo.findOne({
-            where: {id},
-            relations: ['currentBranch'],
+    async update(employeeId: string, data: Partial<Employee> & {password?: string; isActive?: boolean}) {
+        const id = employeeId.toLowerCase(); // compared with ids from the database
+        const {password, email, ...rest} = data;
+        delete (rest as any).passwordHash;
+        const newHash = password ? await bcrypt.hash(password, BCRYPT_ROUNDS) : null;
+
+        return AppDataSource.transaction(async (manager) => {
+            const repo = manager.getRepository(Employee);
+
+            const mayRemoveManager =
+                rest.isActive === false || (rest.role !== undefined && rest.role !== EmployeeRole.MANAGER);
+            const activeManagers = mayRemoveManager ? await this.lockActiveManagers(manager) : [];
+
+            // Without the currentBranch relation: a loaded relation overrides currentBranchId on save
+            const employee = await repo.findOne({where: {id}, lock: {mode: 'pessimistic_write'}});
+            if (!employee) throw new AppError('Employee not found', 404);
+            if (mayRemoveManager) this.assertNotLastManager(activeManagers, id);
+
+            const mustInvalidate =
+                newHash !== null ||
+                rest.isActive === false ||
+                (rest.role !== undefined && rest.role !== employee.role);
+
+            if (email !== undefined) {
+                const normalized = email.trim().toLowerCase();
+                const taken = await repo.findOne({where: {email: normalized, id: Not(id)}});
+                if (taken) throw new AppError('Email already in use', 400);
+                employee.email = normalized;
+            }
+            if (newHash) employee.passwordHash = newHash;
+            Object.assign(employee, rest);
+
+            await repo.save(employee);
+            if (mustInvalidate) await this.invalidateSessions(manager, id);
+            return this.reload(manager, id);
         });
-        if (!employee) throw new AppError('Employee not found', 404);
-
-        delete (data as any).passwordHash;
-
-        const prevRole = employee.role;
-        let mustInvalidate = false;
-
-        if (data.password) {
-            employee.passwordHash = await bcrypt.hash(data.password, BCRYPT_ROUNDS);
-            delete (data as any).password;
-            mustInvalidate = true;
-        }
-
-        if (data.currentBranchId !== undefined) {
-            employee.currentBranch = null as any;
-        }
-
-        Object.assign(employee, data);
-
-        if (data.role !== undefined && data.role !== prevRole) {
-            mustInvalidate = true;
-        }
-        if (data.isActive === false) {
-            mustInvalidate = true;
-        }
-
-        const saved = await this.employeeRepo.save(employee);
-        if (mustInvalidate) {
-            await this.invalidateSessions(id);
-        }
-        return sanitizeEmployee(saved);
     }
 
-    async delete(id: string) {
-        await this.invalidateSessions(id);
-        const result = await this.employeeRepo.delete(id);
-        if (result.affected === 0) throw new AppError('Employee not found', 404);
+    /** Hard delete, only for staff without business history; others should be deactivated. */
+    async delete(employeeId: string) {
+        const id = employeeId.toLowerCase();
+        try {
+            await AppDataSource.transaction(async (manager) => {
+                const activeManagers = await this.lockActiveManagers(manager);
+                this.assertNotLastManager(activeManagers, id);
+
+                await manager.delete(EmployeeSession, {employeeId: id});
+                await manager.delete(EmployeeBranchHistory, {employeeId: id});
+                const result = await manager.delete(Employee, {id});
+                if (result.affected === 0) throw new AppError('Employee not found', 404);
+            });
+        } catch (err) {
+            if (isForeignKeyViolation(err)) {
+                throw new AppError(
+                    'Employee has recorded activity and cannot be deleted. Deactivate the account instead.',
+                    409
+                );
+            }
+            throw err;
+        }
     }
 
     async changeBranch(employeeId: string, newBranchId: string) {
-        const employee = await this.employeeRepo.findOne({
-            where: {id: employeeId},
-            relations: ['currentBranch'],
-        });
-        if (!employee) throw new AppError('Employee not found', 404);
-
-        const branch = await this.branchRepo.findOneBy({id: newBranchId});
-        if (!branch) throw new AppError('Branch not found', 404);
-
-        if (employee.currentBranchId) {
-            await this.historyRepo.save({
-                employeeId,
-                branchId: employee.currentBranchId,
+        return AppDataSource.transaction(async (manager) => {
+            const employee = await manager.findOne(Employee, {
+                where: {id: employeeId},
+                lock: {mode: 'pessimistic_write'},
             });
-        }
+            if (!employee) throw new AppError('Employee not found', 404);
 
-        employee.currentBranchId = newBranchId;
-        employee.currentBranch = null as any;
-        const saved = await this.employeeRepo.save(employee);
-        return sanitizeEmployee(saved);
+            const branch = await manager.findOne(Branch, {where: {id: newBranchId}});
+            if (!branch) throw new AppError('Branch not found', 404);
+
+            if (employee.currentBranchId && employee.currentBranchId !== branch.id) {
+                await manager.insert(EmployeeBranchHistory, {
+                    employeeId,
+                    branchId: employee.currentBranchId,
+                });
+            }
+
+            await manager.update(Employee, {id: employeeId}, {currentBranchId: newBranchId});
+            return this.reload(manager, employeeId);
+        });
     }
 
     async getSessions(employeeId: string) {
