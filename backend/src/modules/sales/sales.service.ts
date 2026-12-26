@@ -36,9 +36,16 @@ export type SalePaymentInput = {
 export type SaleOptions = {
     /** Client-generated uuid that becomes the basket id: a retry returns the first sale */
     requestId?: string;
+    /** Ids of abandoned attempts at this basket; if one was recorded after all, this sale is refused */
+    replacesRequestIds?: string[];
     /** Patient total shown to the cashier (IRR); the sale is refused if it no longer holds */
     expectedPatientShare?: number;
 };
+
+const alreadyRecorded = () =>
+    new AppError('This basket was already recorded with different contents. Check the sales records.', 409, {
+        code: 'SALE_ALREADY_RECORDED',
+    });
 
 type SaleLine = {drugBatchId: string; quantity: number};
 
@@ -106,6 +113,14 @@ export class SalesService {
         if (requestId && !UUID.test(requestId)) {
             throw new AppError('requestId must be a UUID', 400);
         }
+        const replaced = options.replacesRequestIds ?? [];
+        if (!Array.isArray(replaced) || replaced.length > 50) {
+            throw new AppError('replacesRequestIds must be a list of UUIDs', 400);
+        }
+        const replacedIds = replaced.map((id) => requireId(id, 'replacesRequestIds'));
+        if (replacedIds.some((id) => !UUID.test(id))) {
+            throw new AppError('replacesRequestIds must be a list of UUIDs', 400);
+        }
         const expectedPatientShare =
             options.expectedPatientShare == null
                 ? null
@@ -117,6 +132,13 @@ export class SalesService {
                 : await this.settingsService.getDefaultInsuranceCoveragePercent();
 
         return AppDataSource.transaction(async (manager) => {
+            for (const id of replacedIds) {
+                // Waits for an abandoned attempt that is still being saved
+                await lockKey(manager, `sale:${id}`);
+                if (await manager.findOne(SaleTransaction, {where: {basketId: id}, select: ['id']})) {
+                    throw alreadyRecorded();
+                }
+            }
             if (requestId) {
                 await lockKey(manager, `sale:${requestId}`);
                 const recorded = await this.findRecordedSale(
@@ -325,11 +347,7 @@ export class SalesService {
             basketContents(rows) !== basketContents(lines)
         ) {
             // Reporting success here would hide that the edited basket was never sold
-            throw new AppError(
-                'This basket was already recorded with different contents. Check the sales records.',
-                409,
-                {code: 'SALE_ALREADY_RECORDED'}
-            );
+            throw alreadyRecorded();
         }
 
         const sum = (list: SaleTransaction[], key: 'insuranceCoverageAmount' | 'patientShareAmount' | 'totalPrice') =>

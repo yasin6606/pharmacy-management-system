@@ -424,7 +424,7 @@ Prefix: `/api/v1`. Success: `{ success: true, data }`.
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/sales`, `/sales/summary` | List / aggregates |
-| POST | `/sales/batch` | Atomic basket sale. Optional `requestId` (uuid; a retry returns the first sale) and `expectedPatientShare` (409 `SALE_TOTAL_CHANGED` if the total differs) |
+| POST | `/sales/batch` | Atomic basket sale. Optional `requestId` (uuid; a retry returns the first sale), `replacesRequestIds` (abandoned attempts; 409 `SALE_ALREADY_RECORDED` if one was saved) and `expectedPatientShare` (409 `SALE_TOTAL_CHANGED` if the total differs) |
 | PATCH | `/sales/basket/:id/pay` | Mark credit paid |
 | POST/GET | `/integrations/pos/*` | Terminal lifecycle |
 

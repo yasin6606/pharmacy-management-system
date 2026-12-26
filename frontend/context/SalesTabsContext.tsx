@@ -22,6 +22,8 @@ export type PosStatus = 'idle' | 'pending' | 'approved' | 'failed';
 /** The exact sale request last sent for a tab, so a retry can never become a second sale. */
 export interface SaleAttempt {
     requestId: string;
+    /** Earlier attempts this one replaces; the server refuses the sale if one was saved after all. */
+    replaces?: string[];
     body: {items: unknown[]; payment: Record<string, unknown>; expectedPatientShare: number};
     /** No definite answer yet: the server may or may not have saved it. */
     unresolved: boolean;
@@ -39,7 +41,7 @@ export interface TabPayment {
     /** Amount sent to the terminal; the sale may only complete for exactly this amount. */
     posAmount: number;
     posError: '' | 'start' | 'declined' | 'confirm' | 'expired';
-    saleError: '' | 'total' | 'posUsed';
+    saleError: '' | 'total' | 'posUsed' | 'recorded';
     saleAttempt: SaleAttempt | null;
     /** A request for this tab is in flight. Never persisted. */
     busy: boolean;

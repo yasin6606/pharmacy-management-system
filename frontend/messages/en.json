@@ -229,6 +229,7 @@
     "posAmountMismatch": "The total no longer matches the amount charged. Refund the card and charge it again.",
     "pricingUnavailable": "Fee and insurance settings could not be loaded.",
     "noPrice": "No price set",
+    "saleAlreadyRecorded": "This basket was already recorded. Check Sales Records, then close this tab. Refund a card payment only if that sale does not show it.",
     "saleTotalChanged": "Prices or fees have changed, so the sale was not saved. Check the new total before completing it.",
     "posReferenceUsed": "This card payment already belongs to another sale, so this one was not saved.",
     "posUsedWarning": "Check Sales Records first: this basket may already be recorded. If it is not, unlock it and take a new payment.",

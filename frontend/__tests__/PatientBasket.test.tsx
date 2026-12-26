@@ -306,8 +306,24 @@ describe('sales whose outcome is unknown', () => {
         expect(b.requestId).toBe(a.requestId);
         expect(d.requestId).not.toBe(a.requestId);
         expect(d.items[0].quantity).toBe(2);
+        expect(b.replacesRequestIds).toEqual([]);
+        expect(d.replacesRequestIds).toEqual([a.requestId]);
         await act(async () => {});
     });
+});
+
+it('stops a basket that was already recorded without asking for a refund', async () => {
+    renderTill();
+    await startCharge();
+    click('Terminal approved');
+    await screen.findByText(/Card payment approved/);
+    saleError = new ApiError(409, 'recorded', undefined, 'SALE_ALREADY_RECORDED');
+    click('Complete Sale');
+    await screen.findByText(/already recorded/);
+    expect(screen.queryByText('Cancel card payment')).toBeNull();
+    expect(button('Complete Sale').disabled).toBe(true);
+    expect(button('Initiate POS').disabled).toBe(true);
+    expect(button(/Aspirin/).disabled).toBe(true);
 });
 
 describe('totals that changed on the server', () => {

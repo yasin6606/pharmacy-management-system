@@ -45,7 +45,9 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
     // The terminal was told a fixed amount, so nothing that changes the total may move under it.
     // A request in flight (starting a charge, saving the sale) needs the same protection.
     // While a sale's outcome is unknown, editing could turn its retry into a different sale.
-    const locked = busy || unresolved || isPosLocked(payment);
+    // An earlier version of this basket was saved: this tab must not sell it again.
+    const recorded = saleError === 'recorded';
+    const locked = busy || unresolved || recorded || isPosLocked(payment);
 
     const [batches, setBatches] = useState<DrugBatch[]>([]);
     const [loading, setLoading] = useState(true);
@@ -205,7 +207,7 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
         updatePayment(
             tabId,
             released
-                ? {busy: false, posStatus: 'failed', posReference: '', posAmount: 0, posError: 'declined', saleError: ''}
+                ? {busy: false, posStatus: 'failed', posReference: '', posAmount: 0, posError: 'declined', saleError: recorded ? 'recorded' : ''}
                 : {busy: false, posError: 'confirm'}
         );
     };
@@ -215,6 +217,7 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
     const canComplete =
         !busy &&
         !unresolved &&
+        !recorded &&
         pricing.ready &&
         basket.length > 0 &&
         !(insuranceProvider !== 'none' && !insuranceMemberId.trim()) &&
@@ -246,9 +249,12 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
         // An unchanged basket keeps its id, so sending it again can only ever record one sale
         const contents = (sale: {items: unknown; payment: unknown}) => JSON.stringify([sale.items, sale.payment]);
         const body = {items, payment: paymentPayload, expectedPatientShare: patientShare};
-        const requestId =
-            saleAttempt && contents(saleAttempt.body) === contents(body) ? saleAttempt.requestId : uuid();
-        await sendSale({requestId, body, unresolved: true});
+        const unchanged = saleAttempt && contents(saleAttempt.body) === contents(body);
+        const requestId = unchanged ? saleAttempt.requestId : uuid();
+        const earlier = saleAttempt?.replaces ?? [];
+        // An abandoned attempt may still be saving; naming it lets the server refuse a second sale
+        const replaces = saleAttempt && !unchanged ? [...earlier, saleAttempt.requestId].slice(-50) : earlier;
+        await sendSale({requestId, replaces, body, unresolved: true});
     };
 
     const sendSale = async (attempt: SaleAttempt) => {
@@ -256,18 +262,33 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
         updatePayment(tabId, {busy: true, saleError: '', saleAttempt: attempt});
         setConfirmUnlock(false);
         try {
-            await apiPost('/sales/batch', {...attempt.body, requestId: attempt.requestId});
+            await apiPost('/sales/batch', {
+                ...attempt.body,
+                requestId: attempt.requestId,
+                replacesRequestIds: attempt.replaces ?? [],
+            });
             onRemoveTab();
         } catch (error) {
             const refused = isDefiniteRefusal(error);
             const code = error instanceof ApiError ? error.code : undefined;
-            const reason = code === 'SALE_TOTAL_CHANGED' ? 'total' : code === 'POS_REFERENCE_USED' ? 'posUsed' : '';
+            const reason =
+                code === 'SALE_TOTAL_CHANGED'
+                    ? 'total'
+                    : code === 'POS_REFERENCE_USED'
+                      ? 'posUsed'
+                      : code === 'SALE_ALREADY_RECORDED'
+                        ? 'recorded'
+                        : '';
             if (!reason) handleError(error);
             if (reason === 'total') await Promise.all([loadBatches(), pricing.reload()]);
             updatePayment(tabId, {
                 busy: false,
                 saleError: reason,
                 saleAttempt: {...attempt, unresolved: !refused},
+                // With no earlier attempt, the card charge belongs to the recorded sale: no refund is due
+                ...(reason === 'recorded' && !attempt.replaces?.length
+                    ? {posStatus: 'idle' as const, posReference: '', posAmount: 0}
+                    : {}),
             });
         }
     };
@@ -441,7 +462,7 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
                                 type="button"
                                 variant="outline"
                                 size="sm"
-                                disabled={busy || !pricing.ready || patientShare <= 0 || basket.length === 0}
+                                disabled={busy || recorded || !pricing.ready || patientShare <= 0 || basket.length === 0}
                                 onClick={initiatePos}
                             >
                                 {busy ? c('loading') : t('initiatePos')}
@@ -550,7 +571,7 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
                                     size="sm"
                                     variant="outline"
                                     onClick={initiatePos}
-                                    disabled={busy || !pricing.ready || patientShare <= 0 || basket.length === 0}
+                                    disabled={busy || recorded || !pricing.ready || patientShare <= 0 || basket.length === 0}
                                 >
                                     {t('posRetry')}
                                 </Button>
@@ -615,7 +636,11 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
                 )}
                 {saleError && (
                     <p className="text-xs text-red-500" role="alert">
-                        {saleError === 'total' ? t('saleTotalChanged') : t('posReferenceUsed')}
+                        {saleError === 'total'
+                            ? t('saleTotalChanged')
+                            : recorded
+                              ? t('saleAlreadyRecorded')
+                              : t('posReferenceUsed')}
                     </p>
                 )}
                 {unresolved && saleAttempt ? (

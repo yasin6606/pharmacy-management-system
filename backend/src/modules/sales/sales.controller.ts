@@ -6,7 +6,7 @@ export class SalesController {
     constructor(private salesService: SalesService) {}
 
     batchSale = asyncHandler(async (req: Request, res: Response) => {
-        const {items, payment, requestId, expectedPatientShare} = req.body;
+        const {items, payment, requestId, replacesRequestIds, expectedPatientShare} = req.body;
 
         // Returns sale summary object (basketId, insurance shares, currency) — not a boolean
         const saleResult = await this.salesService.recordBatchSale(
@@ -14,7 +14,7 @@ export class SalesController {
             req.user.userId,
             req.user.branchId || '',
             payment || {method: 'cash'},
-            {requestId, expectedPatientShare}
+            {requestId, replacesRequestIds, expectedPatientShare}
         );
 
         res.status(201).json({

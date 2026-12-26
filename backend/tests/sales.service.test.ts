@@ -294,6 +294,14 @@ describe('SalesService.recordBatchSale retries and totals', () => {
         });
     });
 
+    it('refuses an edited basket when the abandoned attempt was saved after all', async () => {
+        const manager = mockManager({usedReference: {id: 'first'}});
+        await expect(
+            sell({requestId, replacesRequestIds: ['11111111-2222-4333-8444-666666666666']})
+        ).rejects.toMatchObject({statusCode: 409, code: 'SALE_ALREADY_RECORDED'});
+        expect(manager.insert).not.toHaveBeenCalled();
+    });
+
     it('refuses a total other than the one shown', async () => {
         mockManager();
         await expect(sell({expectedPatientShare: 150})).rejects.toMatchObject({
@@ -326,7 +334,7 @@ describe('SalesService.recordBatchSale retries and totals', () => {
         ).rejects.toMatchObject({message: expect.stringContaining('Insufficient stock')});
     });
 
-    it.each([[{requestId: 'nope'}], [{expectedPatientShare: 1.5}]])('rejects option %j', async (options) => {
+    it.each([[{requestId: 'nope'}], [{replacesRequestIds: ['nope']}], [{replacesRequestIds: 'x'}], [{expectedPatientShare: 1.5}]])('rejects option %j', async (options) => {
         mockManager();
         await expect(sell(options)).rejects.toMatchObject({statusCode: 400});
     });
