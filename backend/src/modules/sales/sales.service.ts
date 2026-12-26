@@ -2,6 +2,7 @@ import {AppDataSource} from '../../core/config/database';
 import {SaleTransaction, InsuranceProvider} from './entities/SaleTransaction';
 import {DrugBatch} from '../inventory/entities/DrugBatch';
 import {Drug} from '../inventory/entities/Drug';
+import {isExpired} from '../inventory/expiry';
 import {AppError} from '../../core/errors/AppError';
 import {StockMovement, MovementType} from '../inventory/entities/StockMovement';
 import {ControlledDrugLog} from '../inventory/entities/ControlledDrugLog';
@@ -194,7 +195,7 @@ export class SalesService {
             for (const id of [...new Set(lines.map((l) => l.drugBatchId))].sort()) {
                 const locked = await manager.findOne(DrugBatch, {
                     where: {id},
-                    select: ['id', 'count', 'branchId', 'drugId', 'sellingPrice', 'isOffer'],
+                    select: ['id', 'count', 'branchId', 'drugId', 'sellingPrice', 'isOffer', 'expirationDate'],
                     lock: {mode: 'pessimistic_write'},
                 });
                 if (!locked) throw new AppError(`Batch ${id} not found`, 404);
@@ -211,6 +212,12 @@ export class SalesService {
                 }
                 if (batch.branchId !== branchId) {
                     throw new AppError(`Batch ${item.drugBatchId} does not belong to your branch`, 400);
+                }
+
+                if (isExpired(batch)) {
+                    throw new AppError(`Batch ${item.drugBatchId} has expired and cannot be sold`, 400, {
+                        code: 'BATCH_EXPIRED',
+                    });
                 }
 
                 if (batch.sellingPrice == null || !Number.isFinite(Number(batch.sellingPrice))) {

@@ -26,3 +26,8 @@ export function formatDateTime(value: DateInput, locale: string): string {
 export function formatTime(value: DateInput, locale: string): string {
     return toDate(value).toLocaleTimeString(intlLocale(locale), {hour: '2-digit', minute: '2-digit'});
 }
+
+/** Matches the server: a batch can still be sold on its expiry day. */
+export function isExpired(expirationDate: string | null | undefined): boolean {
+    return Boolean(expirationDate) && String(expirationDate).slice(0, 10) < localDateString();
+}

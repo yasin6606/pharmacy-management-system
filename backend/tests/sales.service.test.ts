@@ -323,6 +323,17 @@ describe('SalesService.recordBatchSale retries and totals', () => {
         await expect(sell({})).rejects.toMatchObject({statusCode: 400});
     });
 
+    it('refuses an expired batch but sells one on its expiry day', async () => {
+        const now = new Date();
+        const pad = (n: number) => String(n).padStart(2, '0');
+        const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+        const manager = mockManager({batch: {expirationDate: '2020-01-01'}});
+        await expect(sell({})).rejects.toMatchObject({statusCode: 400, code: 'BATCH_EXPIRED'});
+        expect(manager.decrement).not.toHaveBeenCalled();
+        mockManager({batch: {expirationDate: today}});
+        await expect(sell({})).resolves.toBeDefined();
+    });
+
     it('treats differently cased batch ids as one batch', async () => {
         mockManager({batch: {count: 3}});
         await expect(

@@ -228,6 +228,8 @@
     "posRefunded": "Refunded, unlock basket",
     "posAmountMismatch": "The total no longer matches the amount charged. Refund the card and charge it again.",
     "pricingUnavailable": "Fee and insurance settings could not be loaded.",
+    "expired": "Expired",
+    "basketExpired": "The basket contains an expired batch. Remove it before completing the sale.",
     "noPrice": "No price set",
     "saleAlreadyRecorded": "This basket was already recorded. Check Sales Records, then close this tab. Refund a card payment only if that sale does not show it.",
     "saleTotalChanged": "Prices or fees have changed, so the sale was not saved. Check the new total before completing it.",

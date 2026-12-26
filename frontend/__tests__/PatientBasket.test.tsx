@@ -401,6 +401,23 @@ it('lets the cashier keep a charge the server has forgotten', async () => {
     await waitFor(() => expect(sales()[0].payment.posReference).toBe('REF-1'));
 });
 
+it('does not offer expired batches or sell one already in the basket', async () => {
+    const view = renderTill();
+    click('add tab');
+    fireEvent.click(await screen.findByRole('button', {name: /Aspirin/}));
+    view.unmount();
+    mockGet.mockImplementation(async (url: string) =>
+        url === '/settings/franchise'
+            ? {franchiseAmount: 0, insuranceCoveragePercent: 50, hasFranchise: false}
+            : [{...batch, expirationDate: '2020-01-01'}]
+    );
+    renderTill();
+    await screen.findByText(/contains an expired batch/);
+    expect(button(/Aspirin/)).toBeDisabled();
+    expect(button(/Aspirin/)).toHaveTextContent('Expired');
+    expect(button('Complete Sale').disabled).toBe(true);
+});
+
 it('does not offer batches without a price', async () => {
     prices['batch-1'] = null;
     renderTill();

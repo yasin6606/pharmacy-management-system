@@ -10,6 +10,7 @@ import {Spinner} from '@/components/ui/Spinner';
 import {Search, Plus, Minus, X, CreditCard, CheckCircle2} from 'lucide-react';
 import {useFranchise} from '@/hooks/useFranchise';
 import {InsuranceProvider, PaymentMethod, SaleAttempt, isPosLocked, useSalesTabs} from '@/context/SalesTabsContext';
+import {isExpired} from '@/lib/date';
 import {formatIRR} from '@/lib/currency';
 import {ApiError, apiPost} from '@/lib/api';
 import {uuid} from '@/lib/uuid';
@@ -214,10 +215,13 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
 
     const posMismatch = pricing.ready && isPosLocked(payment) && posAmount !== patientShare;
 
+    const hasExpired = basket.some((i) => isExpired(i.batch.expirationDate));
+
     const canComplete =
         !busy &&
         !unresolved &&
         !recorded &&
+        !hasExpired &&
         pricing.ready &&
         basket.length > 0 &&
         !(insuranceProvider !== 'none' && !insuranceMemberId.trim()) &&
@@ -324,7 +328,7 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
                                     key={batch.id}
                                     type="button"
                                     className="w-full text-left px-3 py-2 border border-[var(--color-border)] rounded-xl hover:bg-[var(--color-muted)] transition-colors disabled:opacity-60 disabled:cursor-not-allowed text-xs sm:text-sm flex justify-between items-start"
-                                    disabled={locked || batch.sellingPrice == null}
+                                    disabled={locked || isExpired(batch.expirationDate) || batch.sellingPrice == null}
                                     onClick={() => addToBasket(batch)}
                                 >
                                     <div>
@@ -338,7 +342,9 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
                                     </div>
                                     <div className="text-right ml-3">
                                         <div className="font-semibold tabular-nums">
-                                            {batch.sellingPrice == null
+                                            {isExpired(batch.expirationDate)
+                                                ? t('expired')
+                                                : batch.sellingPrice == null
                                                 ? t('noPrice')
                                                 : formatIRR(batch.sellingPrice, locale)}
                                         </div>
@@ -462,7 +468,7 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
                                 type="button"
                                 variant="outline"
                                 size="sm"
-                                disabled={busy || recorded || !pricing.ready || patientShare <= 0 || basket.length === 0}
+                                disabled={busy || recorded || hasExpired || !pricing.ready || patientShare <= 0 || basket.length === 0}
                                 onClick={initiatePos}
                             >
                                 {busy ? c('loading') : t('initiatePos')}
@@ -571,7 +577,7 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
                                     size="sm"
                                     variant="outline"
                                     onClick={initiatePos}
-                                    disabled={busy || recorded || !pricing.ready || patientShare <= 0 || basket.length === 0}
+                                    disabled={busy || recorded || hasExpired || !pricing.ready || patientShare <= 0 || basket.length === 0}
                                 >
                                     {t('posRetry')}
                                 </Button>
@@ -633,6 +639,11 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
                             {c('retry')}
                         </Button>
                     </div>
+                )}
+                {hasExpired && !unresolved && (
+                    <p className="text-xs text-red-500" role="alert">
+                        {t('basketExpired')}
+                    </p>
                 )}
                 {saleError && (
                     <p className="text-xs text-red-500" role="alert">

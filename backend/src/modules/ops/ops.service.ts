@@ -1,3 +1,4 @@
+import {isExpired} from '../inventory/expiry';
 import {Between, EntityManager, In, Repository} from 'typeorm';
 import {AppDataSource} from '../../core/config/database';
 import {AppError} from '../../core/errors/AppError';
@@ -25,15 +26,6 @@ import {
 } from '../inventory/validators';
 
 const SEVERITIES = ['mild', 'moderate', 'severe'];
-
-/** Expired units cannot replenish stock; the expiry day itself still counts as usable. */
-function isExpired(batch: DrugBatch): boolean {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const expiry = new Date(batch.expirationDate);
-    expiry.setHours(0, 0, 0, 0);
-    return expiry < today;
-}
 
 /** Usable units per drug across all batches of a branch. */
 function usableStockByDrug(batches: DrugBatch[]) {
