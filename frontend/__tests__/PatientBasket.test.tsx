@@ -6,7 +6,7 @@ import {clearStoredSalesTabs, salesTabsStorageKey} from '@/lib/salesTabsStorage'
 import {ApiError} from '@/lib/api';
 
 const mockGet = jest.fn();
-const mockPost = jest.fn();
+const mockApiGet = jest.fn();
 const mockApiPost = jest.fn();
 let mockUserId = 'u1';
 
@@ -21,13 +21,13 @@ jest.mock('@/context/AuthContext', () => ({
 jest.mock('@/hooks/useAPI', () => {
     const api = {
         get: (...a: unknown[]) => mockGet(...a),
-        post: (...a: unknown[]) => mockPost(...a),
         handleError: jest.fn(),
     };
     return {useApi: () => api};
 });
 jest.mock('@/lib/api', () => ({
     ...jest.requireActual('@/lib/api'),
+    apiGet: (...a: unknown[]) => mockApiGet(...a),
     apiPost: (...a: unknown[]) => mockApiPost(...a),
 }));
 
@@ -78,6 +78,7 @@ async function startCharge() {
 
 let confirmResult: unknown;
 let saleError: Error | undefined;
+let startError: Error | undefined;
 let prices: Record<string, string | null>;
 const sales = () => mockApiPost.mock.calls.filter(([url]) => url === '/sales/batch').map(([, body]) => body);
 const sellOne = async () => {
@@ -92,13 +93,18 @@ beforeEach(() => {
     sessionStorage.setItem('token', 'x');
     mockUserId = 'u1';
     confirmResult = {success: true};
-    mockPost.mockReset();
+    startError = undefined;
+    mockApiGet.mockReset();
     saleError = undefined;
     prices = {'batch-1': '1000'};
     mockApiPost.mockReset().mockImplementation(async (url: string, body: any) => {
         if (url.endsWith('/confirm')) {
             if (confirmResult instanceof Error) throw confirmResult;
             return body.approved ? confirmResult : {success: false};
+        }
+        if (url.endsWith('/initiate')) {
+            if (startError) throw startError;
+            return {referenceCode: 'REF-1', amount: body.amount};
         }
         if (saleError) throw saleError;
         return {basketId: 'x'};
@@ -108,17 +114,16 @@ beforeEach(() => {
             ? {franchiseAmount: 500, insuranceCoveragePercent: 50, hasFranchise: true}
             : [{...batch, sellingPrice: prices['batch-1']}]
     );
-    mockPost.mockImplementation(async (url: string, body: any) => {
-        if (url.endsWith('/initiate')) return {referenceCode: 'REF-1', amount: body.amount};
-        throw new Error(`unexpected post ${url}`);
-    });
 });
 
 describe('PatientBasket card payments', () => {
     it('charges the server-side fee and locks everything that changes the total', async () => {
         renderTill();
         await startCharge();
-        expect(mockPost).toHaveBeenCalledWith('/integrations/pos/initiate', {amount: 1500});
+        expect(mockApiPost).toHaveBeenCalledWith('/integrations/pos/initiate', {
+            amount: 1500,
+            requestId: expect.any(String),
+        });
 
         const expectLocked = () => {
             expect(button(/Aspirin/).disabled).toBe(true);
@@ -443,4 +448,53 @@ it('can reduce a quantity that is above the current stock', async () => {
     const minus = screen.getByText('5').previousElementSibling as HTMLElement;
     fireEvent.click(minus);
     expect(screen.getByText('4')).toBeInTheDocument();
+});
+
+describe('a card charge whose start was interrupted', () => {
+    const starts = () => mockApiPost.mock.calls.filter(([url]) => url.endsWith('/initiate'));
+    const beginCharge = async () => {
+        click('add tab');
+        fireEvent.click(await screen.findByRole('button', {name: /Aspirin/}));
+        click('POS');
+        await waitFor(() => expect(button('Initiate POS').disabled).toBe(false));
+        click('Initiate POS');
+    };
+
+    it('is found again after a refresh, without starting a second one', async () => {
+        const view = renderTill();
+        mockApiPost.mockImplementation(() => new Promise(() => {}));
+        await beginCharge();
+        view.unmount();
+        mockApiGet.mockResolvedValue({status: 'started', referenceCode: 'REF-9', amount: 1500});
+        renderTill();
+        await screen.findByText('REF-9');
+        expect(mockApiGet).toHaveBeenCalledWith(`/integrations/pos/requests/${starts()[0][1].requestId}`);
+        expect(starts()).toHaveLength(1);
+        expect(button(/Aspirin/).disabled).toBe(true);
+    });
+
+    it('stays locked after a lost reply until the server or the cashier settles it', async () => {
+        startError = new ApiError(0, 'offline');
+        renderTill();
+        await beginCharge();
+        await screen.findByText(/could not confirm whether the card payment started/);
+        expect(button(/Aspirin/).disabled).toBe(true);
+        expect(screen.queryByText('Nothing charged, unlock basket')).toBeNull();
+
+        mockApiGet.mockRejectedValue(new ApiError(404, 'none', undefined, 'POS_REQUEST_NOT_FOUND'));
+        click('Check again');
+        await screen.findByText(/no record of this card payment/);
+        expect(button(/Aspirin/).disabled).toBe(true);
+        click('Nothing charged, unlock basket');
+        expect(button(/Aspirin/).disabled).toBe(false);
+        expect(starts()).toHaveLength(1);
+    });
+
+    it('unlocks at once when the terminal refused', async () => {
+        startError = new ApiError(502, 'no', undefined, 'POS_START_REJECTED');
+        renderTill();
+        await beginCharge();
+        await screen.findByRole('button', {name: 'Retry POS'});
+        expect(button(/Aspirin/).disabled).toBe(false);
+    });
 });

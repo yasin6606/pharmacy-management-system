@@ -1,7 +1,7 @@
 import {AppDataSource} from '../../core/config/database';
 import {SaleTransaction} from '../sales/entities/SaleTransaction';
 import * as csv from 'json2csv';
-import PDFDocument from 'pdfkit';
+import {renderSalesPdf} from './exporters/salesPdf';
 import {dayBounds} from '../sales/dayBounds';
 
 export class ReportingService {
@@ -85,19 +85,6 @@ export class ReportingService {
     }
 
     generatePDF(data: any[]): Promise<Buffer> {
-        return new Promise((resolve, reject) => {
-            const doc = new PDFDocument();
-            const buffers: Buffer[] = [];
-            doc.on('data', buffers.push.bind(buffers));
-            doc.on('end', () => resolve(Buffer.concat(buffers)));
-            doc.on('error', reject);
-
-            doc.fontSize(16).text('Sales Report', {align: 'center'});
-            doc.moveDown();
-            data.forEach((row, i) => {
-                doc.fontSize(10).text(`${i + 1}. ${JSON.stringify(row)}`);
-            });
-            doc.end();
-        });
+        return renderSalesPdf(data);
     }
 }

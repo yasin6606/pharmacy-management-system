@@ -9,10 +9,10 @@ import {Button} from '@/components/ui/Button';
 import {Spinner} from '@/components/ui/Spinner';
 import {Search, Plus, Minus, X, CreditCard, CheckCircle2} from 'lucide-react';
 import {useFranchise} from '@/hooks/useFranchise';
-import {InsuranceProvider, PaymentMethod, SaleAttempt, isPosLocked, useSalesTabs} from '@/context/SalesTabsContext';
+import {InsuranceProvider, PaymentMethod, SaleAttempt, TabPayment, isPosLocked, useSalesTabs} from '@/context/SalesTabsContext';
 import {isExpired} from '@/lib/date';
 import {formatIRR} from '@/lib/currency';
-import {ApiError, apiPost} from '@/lib/api';
+import {ApiError, apiGet, apiPost} from '@/lib/api';
 import {uuid} from '@/lib/uuid';
 import {Link} from '@/navigation';
 
@@ -22,6 +22,20 @@ const isDefiniteRefusal = (error: unknown) =>
     error.status >= 400 &&
     error.status < 500 &&
     ![401, 408, 429].includes(error.status);
+
+const chargeStarted = (charge: {referenceCode?: string; amount?: number}): Partial<TabPayment> => ({
+    busy: false,
+    posStatus: 'pending',
+    posReference: charge.referenceCode ?? '',
+    posAmount: Number(charge.amount),
+});
+const CHARGE_NOT_STARTED: Partial<TabPayment> = {
+    busy: false,
+    posStatus: 'failed',
+    posError: 'start',
+    posAmount: 0,
+    posRequestId: '',
+};
 
 interface PatientBasketProps {
     tabId: number;
@@ -34,12 +48,12 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
     const c = useTranslations('common');
     const locale = useLocale() as 'fa' | 'en';
     const {user} = useAuth();
-    const {get, post, handleError} = useApi();
+    const {get, handleError} = useApi();
     const {getBasket, updateBasket, getPayment, updatePayment} = useSalesTabs();
 
     const basket = getBasket(tabId);
     const payment = getPayment(tabId);
-    const {method, insuranceProvider, insuranceMemberId, posStatus, posReference, posAmount, saleError, saleAttempt, busy} =
+    const {method, insuranceProvider, insuranceMemberId, posStatus, posReference, posRequestId, posAmount, saleError, saleAttempt, busy} =
         payment;
     const unresolved = !busy && Boolean(saleAttempt?.unresolved);
 
@@ -140,22 +154,60 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
 
     const initiatePos = async () => {
         if (busy || !pricing.ready || patientShare <= 0 || basket.length === 0) return;
-        updatePayment(tabId, {busy: true, posError: ''});
-        const data = await post<{referenceCode: string; amount: number}>('/integrations/pos/initiate', {
-            amount: patientShare,
+        const requestId = uuid();
+        // Stored before asking: after a refresh or a lost reply the charge can still be found
+        updatePayment(tabId, {
+            busy: true,
+            posError: '',
+            posStatus: 'starting',
+            posRequestId: requestId,
+            posAmount: patientShare,
         });
-        updatePayment(
-            tabId,
-            data?.referenceCode
-                ? {
-                      busy: false,
-                      posStatus: 'pending',
-                      posReference: data.referenceCode,
-                      posAmount: Number(data.amount ?? patientShare),
-                  }
-                : {busy: false, posStatus: 'failed', posError: 'start'}
-        );
+        try {
+            const charge = await apiPost<{referenceCode: string; amount: number}>('/integrations/pos/initiate', {
+                amount: patientShare,
+                requestId,
+            });
+            updatePayment(tabId, chargeStarted(charge));
+        } catch (error) {
+            handleError(error);
+            const refused =
+                isDefiniteRefusal(error) || (error instanceof ApiError && error.code === 'POS_START_REJECTED');
+            updatePayment(tabId, refused ? CHARGE_NOT_STARTED : {busy: false, posError: 'startCheck'});
+        }
     };
+
+    /** Ask what became of a charge whose start was interrupted. This never starts a new one. */
+    const checkCharge = useCallback(async () => {
+        updatePayment(tabId, {busy: true, posError: ''});
+        try {
+            const found = await apiGet<{status: string; referenceCode?: string; amount?: number}>(
+                `/integrations/pos/requests/${posRequestId}`
+            );
+            updatePayment(
+                tabId,
+                found.status === 'started'
+                    ? chargeStarted(found)
+                    : found.status === 'failed'
+                      ? CHARGE_NOT_STARTED
+                      : {busy: false, posError: 'startCheck'}
+            );
+        } catch (error) {
+            const unknown = error instanceof ApiError && error.status === 404;
+            if (!unknown) handleError(error);
+            updatePayment(tabId, {busy: false, posError: unknown ? 'startUnknown' : 'startCheck'});
+        }
+    }, [tabId, posRequestId, updatePayment, handleError]);
+
+    // The page was refreshed while a charge was starting: look it up without being asked
+    const interrupted = posStatus === 'starting' && !busy && !payment.posError;
+    useEffect(() => {
+        if (interrupted) checkCharge();
+    }, [interrupted, checkCharge]);
+
+    /** The cashier has checked the terminal: nothing was charged. */
+    const dropUnknownCharge = () =>
+        updatePayment(tabId, {posStatus: 'idle', posError: '', posAmount: 0, posRequestId: ''});
 
     const confirmPos = async () => {
         if (busy || !posReference) return;
@@ -473,6 +525,41 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
                             >
                                 {busy ? c('loading') : t('initiatePos')}
                             </Button>
+                        )}
+                        {posStatus === 'starting' && (
+                            <div className="space-y-2">
+                                {payment.posError ? (
+                                    <p className="text-xs text-red-500" role="alert">
+                                        {payment.posError === 'startUnknown'
+                                            ? t('posStartUnknown')
+                                            : t('posStartUnclear')}
+                                    </p>
+                                ) : (
+                                    <p className="text-xs text-muted-foreground">{c('loading')}</p>
+                                )}
+                                <div className="flex flex-wrap gap-2">
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={busy}
+                                        onClick={checkCharge}
+                                    >
+                                        {t('posCheckAgain')}
+                                    </Button>
+                                    {payment.posError === 'startUnknown' && (
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="danger"
+                                            disabled={busy}
+                                            onClick={dropUnknownCharge}
+                                        >
+                                            {t('posNothingCharged')}
+                                        </Button>
+                                    )}
+                                </div>
+                            </div>
                         )}
                         {posStatus === 'pending' && (
                             <div className="space-y-2">
