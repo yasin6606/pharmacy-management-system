@@ -1,18 +1,24 @@
 'use client';
 
 import {useCallback, useEffect, useState} from 'react';
-import {useTranslations} from 'next-intl';
+import {useLocale, useTranslations} from 'next-intl';
+import {formatDateTime} from '@/lib/date';
 import {useApi} from '@/hooks/useAPI';
 import {Button} from '@/components/ui/Button';
 import {Input} from '@/components/ui/Input';
 import {Card} from '@/components/ui/Card';
+import {useAuth} from '@/context/AuthContext';
 import {useRole} from '@/hooks/useRole';
 import {formatIRR, parseIRR} from '@/lib/currency';
 
 export default function OperationsPage() {
     const t = useTranslations('operations');
+    const locale = useLocale() as 'fa' | 'en';
     const {get, post} = useApi();
-    const {isManager, isAccountant} = useRole();
+    const {user} = useAuth();
+    const {isJunior, isManager, isAccountant} = useRole();
+    const salesT = useTranslations('sales');
+    const hasBranch = Boolean(user?.currentBranchId);
     const canViewAudit = isManager || isAccountant;
     const [shift, setShift] = useState<any>(null);
     const [alerts, setAlerts] = useState<any>(null);
@@ -26,17 +32,21 @@ export default function OperationsPage() {
     const [backup, setBackup] = useState<any>(null);
 
     const refresh = useCallback(async () => {
-        const s = await get<any>('/ops/shifts/current');
-        setShift(s);
-        const a = await get<any>('/ops/alerts/stock?days=30');
-        setAlerts(a);
-        const r = await get<any>('/ops/reorder-suggestions');
-        setReorder(Array.isArray(r) ? r : r?.items || []);
+        if (hasBranch) {
+            const s = await get<any>('/ops/shifts/current');
+            setShift(s);
+            const a = await get<any>('/ops/alerts/stock?days=30');
+            setAlerts(a);
+            if (!isJunior) {
+                const r = await get<any>('/ops/reorder-suggestions');
+                setReorder(Array.isArray(r) ? r : r?.items || []);
+            }
+        }
         if (canViewAudit) {
             const ad = await get<any>('/ops/audit?limit=20');
             setAudit(ad?.items || []);
         }
-    }, [get, canViewAudit]);
+    }, [get, canViewAudit, hasBranch, isJunior]);
 
     useEffect(() => {
         refresh();
@@ -75,14 +85,21 @@ export default function OperationsPage() {
         <div className="p-4 sm:p-6 space-y-4">
             <h1 className="page-title text-xl">{t('title')}</h1>
 
+            {!hasBranch && (
+                <Card className="p-6 text-center text-muted-foreground">
+                    <p>{salesT('noBranchAssigned')}</p>
+                    {!isManager && <p>{salesT('contactManager')}</p>}
+                </Card>
+            )}
+
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <Card className="p-4 space-y-3">
+                {hasBranch && <Card className="p-4 space-y-3">
                     <h2 className="font-semibold">{t('cashShift')}</h2>
                     {shift ? (
                         <div className="text-sm space-y-1">
                             <p>{t('status')}: <b>{shift.status}</b></p>
-                            <p>{t('opened')}: {new Date(shift.openedAt).toLocaleString()}</p>
-                            <p>{t('openingFloat')}: {formatIRR(shift.openingFloat)}</p>
+                            <p>{t('opened')}: {formatDateTime(shift.openedAt, locale)}</p>
+                            <p>{t('openingFloat')}: {formatIRR(shift.openingFloat, locale)}</p>
                             <Input
                                 placeholder={t('closingCashCounted')}
                                 error={cashError}
@@ -102,7 +119,7 @@ export default function OperationsPage() {
                             <Button onClick={openShift}>{t('openShift')}</Button>
                         </div>
                     )}
-                </Card>
+                </Card>}
 
                 <Card className="p-4 space-y-3">
                     <h2 className="font-semibold">{t('barcodeLookup')}</h2>
@@ -121,7 +138,7 @@ export default function OperationsPage() {
                     )}
                 </Card>
 
-                <Card className="p-4 space-y-2">
+                {hasBranch && <Card className="p-4 space-y-2">
                     <h2 className="font-semibold">{t('stockAlerts')}</h2>
                     <p className="text-xs text-muted-foreground">
                         {t('lowStock')}: {alerts?.lowStock?.length ?? 0} · {t('nearExpiry')}:{' '}
@@ -134,9 +151,9 @@ export default function OperationsPage() {
                             </li>
                         ))}
                     </ul>
-                </Card>
+                </Card>}
 
-                <Card className="p-4 space-y-2">
+                {hasBranch && !isJunior && <Card className="p-4 space-y-2">
                     <h2 className="font-semibold">{t('reorderSuggestions')}</h2>
                     <ul className="text-sm max-h-40 overflow-auto space-y-1">
                         {reorder.slice(0, 10).map((x: any) => (
@@ -146,7 +163,7 @@ export default function OperationsPage() {
                         ))}
                         {reorder.length === 0 && <li>{t('noSuggestions')}</li>}
                     </ul>
-                </Card>
+                </Card>}
 
                 {canViewAudit && (
                     <Card className="p-4 space-y-2 lg:col-span-2">

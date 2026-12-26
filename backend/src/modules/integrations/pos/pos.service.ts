@@ -71,9 +71,10 @@ export class PosService {
 
         const session = sessions.get(referenceCode);
         if (!session) {
-            // Still allow adapter status check for external refs
-            const remote = await this.adapter.checkStatus(referenceCode);
-            return remote;
+            // Distinct code: retrying cannot help, the cashier has to check the terminal slip
+            throw new AppError('This card payment is no longer known to the server', 404, {
+                code: 'POS_SESSION_NOT_FOUND',
+            });
         }
 
         if (approved) {

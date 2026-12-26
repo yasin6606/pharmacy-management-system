@@ -51,7 +51,7 @@ function requireBranchId(branchId?: string | null): string {
     if (!branchId?.trim()) {
         throw AppError.badRequest('Branch is required. Assign a branch to your account or pass branchId.');
     }
-    return branchId.trim();
+    return branchId.trim().toLowerCase();
 }
 
 export class OpsService {
@@ -121,10 +121,11 @@ export class OpsService {
         const float = nonNegativeAmount(openingFloat ?? 0, 'openingFloat');
 
         return AppDataSource.transaction(async (manager) => {
-            // The branch row is the mutex: two parallel opens must not both succeed
+            // The branch row is the mutex: two parallel opens must not both succeed.
+            // NO KEY: a full lock would deadlock with foreign-key checks on the branch.
             const branch = await manager.findOne(Branch, {
                 where: {id: bid},
-                lock: {mode: 'pessimistic_write'},
+                lock: {mode: 'for_no_key_update'},
             });
             if (!branch) throw AppError.notFound('Branch not found');
 
@@ -236,6 +237,10 @@ export class OpsService {
     async nextInvoiceNumber(branchId: string, year = new Date().getFullYear()) {
         const bid = requireBranchId(branchId);
         return AppDataSource.transaction(async (manager) => {
+            // branch_id has no foreign key here, so an unknown branch must be refused
+            if (!(await manager.findOne(Branch, {where: {id: bid}}))) {
+                throw AppError.notFound('Branch not found');
+            }
             // Create the row if needed without failing when a parallel request wins
             await manager
                 .createQueryBuilder()
@@ -455,6 +460,11 @@ export class OpsService {
         });
 
         return AppDataSource.transaction(async (manager) => {
+            const drugIds = [...new Set(lines.map((l) => l.drugId))];
+            if ((await manager.count(Drug, {where: {id: In(drugIds)}})) !== drugIds.length) {
+                throw AppError.notFound('Drug not found');
+            }
+
             const receipt = manager.create(GoodsReceipt, {
                 branchId,
                 receivedById: input.receivedById,

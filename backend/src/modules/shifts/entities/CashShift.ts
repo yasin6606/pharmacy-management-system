@@ -9,6 +9,12 @@ import {
 import {Employee} from '../../employees/entities/Employee';
 import {Branch} from '../../branches/entities/Branch';
 
+/** Keeps NULL as null: parseFloat/Number would store and return NaN or 0 for an open shift. */
+const nullableAmount = {
+    from: (value: string | null) => (value == null ? null : parseFloat(value)),
+    to: (value: number | null | undefined) => (value == null ? value : Number(value)),
+};
+
 @Entity('cash_shifts')
 export class CashShift {
     @PrimaryGeneratedColumn('uuid')
@@ -53,7 +59,7 @@ export class CashShift {
         precision: 18,
         scale: 0,
         nullable: true,
-        transformer: {from: parseFloat, to: Number},
+        transformer: nullableAmount,
     })
     closingCashCounted: number | null;
 
@@ -63,7 +69,7 @@ export class CashShift {
         precision: 18,
         scale: 0,
         nullable: true,
-        transformer: {from: parseFloat, to: Number},
+        transformer: nullableAmount,
     })
     expectedCash: number | null;
 
@@ -73,7 +79,7 @@ export class CashShift {
         precision: 18,
         scale: 0,
         nullable: true,
-        transformer: {from: parseFloat, to: Number},
+        transformer: nullableAmount,
     })
     variance: number | null;
 

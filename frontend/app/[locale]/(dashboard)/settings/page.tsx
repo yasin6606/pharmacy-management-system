@@ -1,6 +1,6 @@
 'use client';
 import {useState, useEffect} from 'react';
-import {useTranslations} from 'next-intl';
+import {useLocale, useTranslations} from 'next-intl';
 import {useAuth} from '@/context/AuthContext';
 import {useApi} from '@/hooks/useAPI';
 import {Button} from '@/components/ui/Button';
@@ -26,6 +26,7 @@ type IntegrationRow = {
 
 export default function SettingsPage() {
     const t = useTranslations('settings');
+    const locale = useLocale() as 'fa' | 'en';
     const rolesT = useTranslations('roles');
     const employeesT = useTranslations('employees');
     const authT = useTranslations('auth');
@@ -218,7 +219,7 @@ export default function SettingsPage() {
                                 {commonT('save')}
                             </Button>
                         </div>
-                        <p className="text-xs text-muted-foreground">{formatIRR(franchise)}</p>
+                        <p className="text-xs text-muted-foreground">{formatIRR(franchise, locale)}</p>
                     </CardContent>
                 </Card>
             )}

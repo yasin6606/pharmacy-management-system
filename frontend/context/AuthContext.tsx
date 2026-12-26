@@ -35,7 +35,6 @@ export function AuthProvider({children}: { children: ReactNode }) {
         const dropSession = () => {
             setUser(null);
             sessionStorage.removeItem('token');
-            clearStoredSalesTabs();
         };
 
         setSessionUnverified(false);
@@ -95,7 +94,7 @@ export function AuthProvider({children}: { children: ReactNode }) {
             // silent
         }
         sessionStorage.removeItem('token');
-        clearStoredSalesTabs();
+        if (user) clearStoredSalesTabs(user.id);
         setUser(null);
         // Hard reload with correct locale to avoid hook mismatch
         const locale = getLocaleFromPath(pathname);

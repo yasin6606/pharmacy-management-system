@@ -80,7 +80,8 @@ export class ReportingService {
     generateCSV(data: any[]): string {
         if (data.length === 0) return '';
         const parser = new csv.Parser({fields: Object.keys(data[0])});
-        return parser.parse(data);
+        // The BOM makes Excel read Persian names as UTF-8
+        return '\uFEFF' + parser.parse(data);
     }
 
     generatePDF(data: any[]): Promise<Buffer> {

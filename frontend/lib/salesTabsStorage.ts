@@ -1,6 +1,9 @@
-/** Open patient tabs survive a refresh or language switch, but never a logout. */
-export const SALES_TABS_STORAGE_KEY = 'pharmacy_sales_tabs_v1';
+/**
+ * Open patient tabs, kept per user. They survive a refresh, a language switch and an expired
+ * session (a card may already have been charged), but not an explicit logout.
+ */
+export const salesTabsStorageKey = (userId: string) => `pharmacy_sales_tabs_v1:${userId}`;
 
-export function clearStoredSalesTabs() {
-    if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(SALES_TABS_STORAGE_KEY);
+export function clearStoredSalesTabs(userId: string) {
+    if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(salesTabsStorageKey(userId));
 }

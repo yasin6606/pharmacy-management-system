@@ -169,3 +169,12 @@ export const loginRateLimit = rateLimit({
     prefix: 'login:',
     message: 'Too many login attempts. Please try again in 15 minutes.',
 });
+
+/** Password-change protection: 10 attempts / signed-in user / 15 minutes. Use after authMiddleware. */
+export const changePasswordRateLimit = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    prefix: 'change-password:',
+    keyGenerator: (req) => req.user.userId,
+    message: 'Too many password change attempts. Please try again in 15 minutes.',
+});

@@ -1,5 +1,5 @@
 'use client';
-import {useState, useEffect, useMemo} from 'react';
+import {useState, useEffect, useMemo, useCallback} from 'react';
 import {useTranslations, useLocale} from 'next-intl';
 import {useApi} from '@/hooks/useAPI';
 import {useAuth} from '@/context/AuthContext';
@@ -9,9 +9,18 @@ import {Button} from '@/components/ui/Button';
 import {Spinner} from '@/components/ui/Spinner';
 import {Search, Plus, Minus, X, CreditCard, CheckCircle2} from 'lucide-react';
 import {useFranchise} from '@/hooks/useFranchise';
-import {InsuranceProvider, PaymentMethod, isPosLocked, useSalesTabs} from '@/context/SalesTabsContext';
+import {InsuranceProvider, PaymentMethod, SaleAttempt, isPosLocked, useSalesTabs} from '@/context/SalesTabsContext';
 import {formatIRR} from '@/lib/currency';
 import {ApiError, apiPost} from '@/lib/api';
+import {uuid} from '@/lib/uuid';
+import {Link} from '@/navigation';
+
+/** The server refused the sale, so nothing was saved. Anything else leaves the outcome unknown. */
+const isDefiniteRefusal = (error: unknown) =>
+    error instanceof ApiError &&
+    error.status >= 400 &&
+    error.status < 500 &&
+    ![401, 408, 429].includes(error.status);
 
 interface PatientBasketProps {
     tabId: number;
@@ -29,41 +38,50 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
 
     const basket = getBasket(tabId);
     const payment = getPayment(tabId);
-    const {method, insuranceProvider, insuranceMemberId, posStatus, posReference, posAmount, busy} = payment;
+    const {method, insuranceProvider, insuranceMemberId, posStatus, posReference, posAmount, saleError, saleAttempt, busy} =
+        payment;
+    const unresolved = !busy && Boolean(saleAttempt?.unresolved);
 
     // The terminal was told a fixed amount, so nothing that changes the total may move under it.
     // A request in flight (starting a charge, saving the sale) needs the same protection.
-    const locked = busy || isPosLocked(payment);
+    // While a sale's outcome is unknown, editing could turn its retry into a different sale.
+    const locked = busy || unresolved || isPosLocked(payment);
 
     const [batches, setBatches] = useState<DrugBatch[]>([]);
     const [loading, setLoading] = useState(true);
     const [search, setSearch] = useState('');
     const [confirmRelease, setConfirmRelease] = useState(false);
+    const [confirmUnlock, setConfirmUnlock] = useState(false);
 
     const pricing = useFranchise();
     const {coveragePercent, franchiseFee} = pricing;
 
-    useEffect(() => {
-        if (!user?.currentBranchId) {
-            setLoading(false);
-            return;
-        }
-        get<DrugBatch[]>(`/inventory/branches/${user.currentBranchId}/inventory`)
-            .then((data) => setBatches(data ? data.filter((b) => b.count > 0) : []))
-            .finally(() => setLoading(false));
-    }, [user?.currentBranchId, get]);
+    const branchId = user?.currentBranchId;
+    const loadBatches = useCallback(async () => {
+        const data = branchId
+            ? await get<DrugBatch[]>(`/inventory/branches/${branchId}/inventory`)
+            : undefined;
+        if (data) setBatches(data);
+        setLoading(false);
+    }, [branchId, get]);
 
-    // A basket restored after a refresh may hold old prices or stock; use the ones just loaded
     useEffect(() => {
-        if (locked || batches.length === 0) return;
+        loadBatches();
+    }, [loadBatches]);
+
+    // The basket may hold old prices or stock; use the ones just loaded. This also applies under
+    // a card charge: the server bills current prices, so a difference has to show as a mismatch.
+    useEffect(() => {
+        if (busy || unresolved || batches.length === 0) return;
         const fresh = new Map(batches.map((b) => [b.id, b]));
         updateBasket(tabId, (items) => items.map((i) => ({...i, batch: fresh.get(i.batch.id) ?? i.batch})));
-    }, [batches, locked, tabId, updateBasket]);
+    }, [batches, busy, unresolved, tabId, updateBasket]);
 
     const filteredBatches = useMemo(() => {
-        if (!search.trim()) return batches;
+        const inStock = batches.filter((b) => b.count > 0);
+        if (!search.trim()) return inStock;
         const q = search.toLowerCase();
-        return batches.filter(
+        return inStock.filter(
             (b) =>
                 b.drug?.name?.toLowerCase().includes(q) ||
                 b.drug?.company?.toLowerCase().includes(q)
@@ -83,7 +101,9 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
         updateBasket(tabId, (items) =>
             items.map((i) => {
                 const quantity = i.quantity + delta;
-                if (i.batch.id !== batchId || quantity < 1 || quantity > i.batch.count) return i;
+                if (i.batch.id !== batchId || quantity < 1) return i;
+                // Stock may have dropped below the basket; reducing must still work
+                if (delta > 0 && quantity > i.batch.count) return i;
                 return {...i, quantity};
             })
         );
@@ -112,7 +132,7 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
 
     const selectMethod = (next: PaymentMethod) => {
         if (next === method) return;
-        updatePayment(tabId, {method: next, posStatus: 'idle', posReference: '', posAmount: 0, posError: ''});
+        updatePayment(tabId, {method: next, posStatus: 'idle', posReference: '', posAmount: 0, posError: '', saleError: ''});
     };
 
     const initiatePos = async () => {
@@ -137,10 +157,17 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
     const confirmPos = async () => {
         if (busy || !posReference) return;
         updatePayment(tabId, {busy: true, posError: ''});
-        const data = await post<{success: boolean}>('/integrations/pos/confirm', {
-            referenceCode: posReference,
-            approved: true,
-        });
+        let data: {success: boolean} | undefined;
+        try {
+            data = await apiPost('/integrations/pos/confirm', {referenceCode: posReference, approved: true});
+        } catch (error) {
+            if (error instanceof ApiError && error.status === 404) {
+                // The server no longer knows this charge; only the cashier can say what the terminal did
+                updatePayment(tabId, {busy: false, posError: 'expired'});
+                return;
+            }
+            handleError(error);
+        }
         // The card may have been charged even when we could not record it, so anything but a
         // clear yes leaves the charge pending for the cashier to retry or cancel.
         updatePayment(
@@ -151,9 +178,18 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
         );
     };
 
+    /** The cashier vouches for a charge the server has forgotten. */
+    const keepExpiredPos = () => updatePayment(tabId, {posStatus: 'approved', posError: ''});
+
     /** Cancel a pending charge, or drop an approved one the cashier has refunded on the terminal. */
     const releasePos = async () => {
-        if (busy || !posReference) return;
+        if (busy || unresolved || !posReference) return;
+        if (saleError === 'posUsed') {
+            // The charge pays for another sale: let go of it here, but do not cancel it
+            setConfirmRelease(false);
+            updatePayment(tabId, {posStatus: 'idle', posReference: '', posAmount: 0, saleError: ''});
+            return;
+        }
         updatePayment(tabId, {busy: true, posError: ''});
         let released = true;
         try {
@@ -169,13 +205,16 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
         updatePayment(
             tabId,
             released
-                ? {busy: false, posStatus: 'failed', posReference: '', posAmount: 0, posError: 'declined'}
+                ? {busy: false, posStatus: 'failed', posReference: '', posAmount: 0, posError: 'declined', saleError: ''}
                 : {busy: false, posError: 'confirm'}
         );
     };
 
+    const posMismatch = pricing.ready && isPosLocked(payment) && posAmount !== patientShare;
+
     const canComplete =
         !busy &&
+        !unresolved &&
         pricing.ready &&
         basket.length > 0 &&
         !(insuranceProvider !== 'none' && !insuranceMemberId.trim()) &&
@@ -184,7 +223,6 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
     const handleCompleteSale = async () => {
         if (!canComplete) return;
 
-        updatePayment(tabId, {busy: true});
         const items = basket.map((i) => ({
             drugBatchId: i.batch.id,
             quantity: i.quantity,
@@ -205,9 +243,39 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
             paymentPayload.posReference = posReference;
         }
 
-        const result = await post('/sales/batch', {items, payment: paymentPayload});
-        if (result) onRemoveTab();
-        else updatePayment(tabId, {busy: false});
+        // An unchanged basket keeps its id, so sending it again can only ever record one sale
+        const contents = (sale: {items: unknown; payment: unknown}) => JSON.stringify([sale.items, sale.payment]);
+        const body = {items, payment: paymentPayload, expectedPatientShare: patientShare};
+        const requestId =
+            saleAttempt && contents(saleAttempt.body) === contents(body) ? saleAttempt.requestId : uuid();
+        await sendSale({requestId, body, unresolved: true});
+    };
+
+    const sendSale = async (attempt: SaleAttempt) => {
+        // Stored before sending: after a refresh or a lost reply the same request can be repeated
+        updatePayment(tabId, {busy: true, saleError: '', saleAttempt: attempt});
+        setConfirmUnlock(false);
+        try {
+            await apiPost('/sales/batch', {...attempt.body, requestId: attempt.requestId});
+            onRemoveTab();
+        } catch (error) {
+            const refused = isDefiniteRefusal(error);
+            const code = error instanceof ApiError ? error.code : undefined;
+            const reason = code === 'SALE_TOTAL_CHANGED' ? 'total' : code === 'POS_REFERENCE_USED' ? 'posUsed' : '';
+            if (!reason) handleError(error);
+            if (reason === 'total') await Promise.all([loadBatches(), pricing.reload()]);
+            updatePayment(tabId, {
+                busy: false,
+                saleError: reason,
+                saleAttempt: {...attempt, unresolved: !refused},
+            });
+        }
+    };
+
+    /** The cashier has checked the records: the sale is not there. */
+    const unlockUnresolved = () => {
+        setConfirmUnlock(false);
+        if (saleAttempt) updatePayment(tabId, {saleAttempt: {...saleAttempt, unresolved: false}});
     };
 
     return (
@@ -235,7 +303,7 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
                                     key={batch.id}
                                     type="button"
                                     className="w-full text-left px-3 py-2 border border-[var(--color-border)] rounded-xl hover:bg-[var(--color-muted)] transition-colors disabled:opacity-60 disabled:cursor-not-allowed text-xs sm:text-sm flex justify-between items-start"
-                                    disabled={locked}
+                                    disabled={locked || batch.sellingPrice == null}
                                     onClick={() => addToBasket(batch)}
                                 >
                                     <div>
@@ -249,7 +317,9 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
                                     </div>
                                     <div className="text-right ml-3">
                                         <div className="font-semibold tabular-nums">
-                                            {formatIRR(batch.sellingPrice, locale)}
+                                            {batch.sellingPrice == null
+                                                ? t('noPrice')
+                                                : formatIRR(batch.sellingPrice, locale)}
                                         </div>
                                         <div className="text-xs">{t('stockLabel')}: {batch.count}</div>
                                     </div>
@@ -336,19 +406,19 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
                         <Input
                             label={t('customerName')}
                             value={payment.customerName}
-                            disabled={busy}
+                            disabled={busy || unresolved}
                             onChange={(e) => updatePayment(tabId, {customerName: e.target.value})}
                         />
                         <Input
                             label={t('customerFamily')}
                             value={payment.customerFamily}
-                            disabled={busy}
+                            disabled={busy || unresolved}
                             onChange={(e) => updatePayment(tabId, {customerFamily: e.target.value})}
                         />
                         <Input
                             label={t('customerPhone')}
                             value={payment.customerPhone}
-                            disabled={busy}
+                            disabled={busy || unresolved}
                             onChange={(e) => updatePayment(tabId, {customerPhone: e.target.value})}
                         />
                     </div>
@@ -381,16 +451,33 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
                             <div className="space-y-2">
                                 <p className="text-xs font-mono">{posReference}</p>
                                 <p className="text-xs text-amber-600 dark:text-amber-400">{t('posWaiting')}</p>
+                                {posMismatch && (
+                                    <p className="text-xs text-red-500" role="alert">
+                                        {t('posAmountMismatch')}
+                                    </p>
+                                )}
+                                {payment.posError === 'expired' && (
+                                    <p className="text-xs text-red-500" role="alert">
+                                        {t('posSessionExpired')}
+                                    </p>
+                                )}
                                 {payment.posError === 'confirm' && (
                                     <p className="text-xs text-red-500" role="alert">
                                         {t('posConfirmFailed')}
                                     </p>
                                 )}
                                 <div className="flex flex-wrap gap-2">
-                                    <Button type="button" size="sm" disabled={busy} onClick={confirmPos}>
-                                        <CheckCircle2 className="h-4 w-4" />
-                                        {t('posTerminalApproved')}
-                                    </Button>
+                                    {payment.posError === 'expired' ? (
+                                        <Button type="button" size="sm" disabled={busy} onClick={keepExpiredPos}>
+                                            <CheckCircle2 className="h-4 w-4" />
+                                            {t('posKeepReference')}
+                                        </Button>
+                                    ) : (
+                                        <Button type="button" size="sm" disabled={busy} onClick={confirmPos}>
+                                            <CheckCircle2 className="h-4 w-4" />
+                                            {t('posTerminalApproved')}
+                                        </Button>
+                                    )}
                                     <Button
                                         type="button"
                                         size="sm"
@@ -409,7 +496,7 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
                                     <CheckCircle2 className="h-3.5 w-3.5" />
                                     {t('posApproved')} · {posReference}
                                 </p>
-                                {pricing.ready && posAmount !== patientShare && (
+                                {saleError !== 'posUsed' && posMismatch && (
                                     <p className="text-xs text-red-500" role="alert">
                                         {t('posAmountMismatch')}
                                     </p>
@@ -417,7 +504,7 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
                                 {confirmRelease ? (
                                     <>
                                         <p className="text-xs text-amber-600 dark:text-amber-400">
-                                            {t('posRefundWarning')}
+                                            {saleError === 'posUsed' ? t('posUsedWarning') : t('posRefundWarning')}
                                         </p>
                                         <div className="flex flex-wrap gap-2">
                                             <Button
@@ -427,7 +514,7 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
                                                 disabled={busy}
                                                 onClick={releasePos}
                                             >
-                                                {t('posRefunded')}
+                                                {saleError === 'posUsed' ? t('unlockBasket') : t('posRefunded')}
                                             </Button>
                                             <Button
                                                 type="button"
@@ -445,7 +532,7 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
                                         type="button"
                                         size="sm"
                                         variant="outline"
-                                        disabled={busy}
+                                        disabled={busy || unresolved}
                                         onClick={() => setConfirmRelease(true)}
                                     >
                                         {t('posCancelApproved')}
@@ -491,7 +578,7 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
                         <Input
                             label={t('insuranceMemberId')}
                             value={insuranceMemberId}
-                            disabled={busy}
+                            disabled={busy || unresolved}
                             onChange={(e) => updatePayment(tabId, {insuranceMemberId: e.target.value})}
                             placeholder={t('insuranceMemberIdPlaceholder')}
                         />
@@ -526,9 +613,54 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
                         </Button>
                     </div>
                 )}
-                <Button className="w-full mt-2" onClick={handleCompleteSale} disabled={!canComplete}>
-                    {busy && posStatus !== 'pending' ? c('saving') : t('completeSale')}
-                </Button>
+                {saleError && (
+                    <p className="text-xs text-red-500" role="alert">
+                        {saleError === 'total' ? t('saleTotalChanged') : t('posReferenceUsed')}
+                    </p>
+                )}
+                {unresolved && saleAttempt ? (
+                    <div className="space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3">
+                        <p className="text-xs" role="alert">
+                            {confirmUnlock ? t('saleUnlockWarning') : t('saleUnresolved')}
+                        </p>
+                        {confirmUnlock ? (
+                            <div className="flex flex-wrap items-center gap-2">
+                                <Button type="button" size="sm" variant="danger" onClick={unlockUnresolved}>
+                                    {t('saleNotRecorded')}
+                                </Button>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => setConfirmUnlock(false)}
+                                >
+                                    {c('back')}
+                                </Button>
+                                <Link href="/sales/records" className="text-xs underline">
+                                    {t('salesRecords')}
+                                </Link>
+                            </div>
+                        ) : (
+                            <div className="flex flex-wrap gap-2">
+                                <Button type="button" size="sm" onClick={() => sendSale(saleAttempt)}>
+                                    {t('saleSendAgain')}
+                                </Button>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => setConfirmUnlock(true)}
+                                >
+                                    {t('unlockBasket')}
+                                </Button>
+                            </div>
+                        )}
+                    </div>
+                ) : (
+                    <Button className="w-full mt-2" onClick={handleCompleteSale} disabled={!canComplete}>
+                        {busy && posStatus !== 'pending' ? c('saving') : t('completeSale')}
+                    </Button>
+                )}
                 {method === 'pos' && posStatus !== 'approved' && basket.length > 0 && (
                     <p className="text-[11px] text-center text-muted-foreground">
                         {t('posCompleteBeforeSale')}

@@ -101,7 +101,8 @@ export class EmployeesService {
         };
     }
 
-    async update(id: string, data: Partial<Employee> & {password?: string; isActive?: boolean}) {
+    async update(employeeId: string, data: Partial<Employee> & {password?: string; isActive?: boolean}) {
+        const id = employeeId.toLowerCase(); // compared with ids from the database
         const {password, email, ...rest} = data;
         delete (rest as any).passwordHash;
         const newHash = password ? await bcrypt.hash(password, BCRYPT_ROUNDS) : null;
@@ -139,7 +140,8 @@ export class EmployeesService {
     }
 
     /** Hard delete, only for staff without business history; others should be deactivated. */
-    async delete(id: string) {
+    async delete(employeeId: string) {
+        const id = employeeId.toLowerCase();
         try {
             await AppDataSource.transaction(async (manager) => {
                 const activeManagers = await this.lockActiveManagers(manager);
@@ -172,7 +174,7 @@ export class EmployeesService {
             const branch = await manager.findOne(Branch, {where: {id: newBranchId}});
             if (!branch) throw new AppError('Branch not found', 404);
 
-            if (employee.currentBranchId && employee.currentBranchId !== newBranchId) {
+            if (employee.currentBranchId && employee.currentBranchId !== branch.id) {
                 await manager.insert(EmployeeBranchHistory, {
                     employeeId,
                     branchId: employee.currentBranchId,

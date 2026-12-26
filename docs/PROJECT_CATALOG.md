@@ -341,7 +341,7 @@ Helmet headers; TLS recommended at edge in production.
 ```
 select POS → POST .../pos/initiate { amount: patientShare }
 → terminal payment → POST .../pos/confirm { approved: true }
-→ POST /sales/batch { payment: { method: 'pos', posReference } }
+→ POST /sales/batch { requestId, expectedPatientShare, payment: { method: 'pos', posReference } }
 ```
 
 ### Credits
@@ -424,7 +424,7 @@ Prefix: `/api/v1`. Success: `{ success: true, data }`.
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/sales`, `/sales/summary` | List / aggregates |
-| POST | `/sales/batch` | Atomic basket sale |
+| POST | `/sales/batch` | Atomic basket sale. Optional `requestId` (uuid; a retry returns the first sale) and `expectedPatientShare` (409 `SALE_TOTAL_CHANGED` if the total differs) |
 | PATCH | `/sales/basket/:id/pay` | Mark credit paid |
 | POST/GET | `/integrations/pos/*` | Terminal lifecycle |
 

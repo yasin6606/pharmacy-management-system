@@ -37,7 +37,8 @@
     "lookup": "Lookup",
     "open": "Open",
     "closed": "Closed",
-    "serverUnreachable": "The server could not be reached. You are still signed in."
+    "serverUnreachable": "The server could not be reached. You are still signed in.",
+    "selectPlaceholder": "Select..."
   },
   "auth": {
     "login": "Login",
@@ -51,7 +52,9 @@
     "createManager": "Create Manager Account",
     "fullName": "Full Name",
     "passwordRequired": "Password is required",
-    "setupDescription": "Create the first manager account"
+    "setupDescription": "Create the first manager account",
+    "logoutUnfinishedPayment": "A patient tab still holds a card payment or a sale that was not confirmed. Logging out discards it.",
+    "logoutAnyway": "Log out anyway"
   },
   "navigation": {
     "credits": "Credits",
@@ -65,7 +68,10 @@
     "lossReports": "Loss Reports",
     "settings": "Settings",
     "customers": "Customers",
-    "operations": "Operations"
+    "operations": "Operations",
+    "tagline": "Multi-branch operations",
+    "openMenu": "Open menu",
+    "closeMenu": "Close menu"
   },
   "dashboard": {
     "welcome": "Welcome",
@@ -132,7 +138,11 @@
     "barcode": "Barcode",
     "minStockLevel": "Min stock level",
     "insuranceEligible": "Insurance eligible",
-    "controlled": "Controlled substance"
+    "controlled": "Controlled substance",
+    "titakCode": "Titak code",
+    "titakCodeHint": "External ID used by the Titak price API. Required for Update price.",
+    "insuranceEligibleHint": "If unchecked, insurance never covers this drug and the patient pays 100%.",
+    "insuranceCode": "Insurance formulary code"
   },
   "sales": {
     "salesRecords": "Sales Records",
@@ -217,7 +227,18 @@
     "posRefundWarning": "The card has already been charged. Refund it on the terminal first.",
     "posRefunded": "Refunded, unlock basket",
     "posAmountMismatch": "The total no longer matches the amount charged. Refund the card and charge it again.",
-    "pricingUnavailable": "Fee and insurance settings could not be loaded."
+    "pricingUnavailable": "Fee and insurance settings could not be loaded.",
+    "noPrice": "No price set",
+    "saleTotalChanged": "Prices or fees have changed, so the sale was not saved. Check the new total before completing it.",
+    "posReferenceUsed": "This card payment already belongs to another sale, so this one was not saved.",
+    "posUsedWarning": "Check Sales Records first: this basket may already be recorded. If it is not, unlock it and take a new payment.",
+    "posSessionExpired": "The server no longer has this charge. Check the terminal: if it approved the payment, keep the reference; otherwise cancel.",
+    "posKeepReference": "Terminal approved, keep reference",
+    "saleUnresolved": "We could not confirm whether this sale was saved. Send it again: it will not be recorded twice.",
+    "saleSendAgain": "Send again",
+    "unlockBasket": "Unlock basket",
+    "saleUnlockWarning": "Check Sales Records first. Unlock the basket only if this sale is not listed there.",
+    "saleNotRecorded": "Not recorded, unlock basket"
   },
   "credits": {
     "title": "Credit Sales",
@@ -411,5 +432,22 @@
       "insurance_default_coverage_percent": "Default insurer coverage % (0–100)"
     },
     "passwordMismatch": "Passwords do not match"
+  },
+  "validation": {
+    "required": "This field is required",
+    "invalid": "This value is not valid",
+    "selectOption": "Please choose an option",
+    "wholeNumber": "Enter a whole number, 0 or more",
+    "positiveWhole": "Enter a whole number greater than 0",
+    "positiveOrBlank": "Enter a price greater than 0, or leave it blank"
+  },
+  "errors": {
+    "timeout": "Request timed out. Please try again.",
+    "network": "Network error. Please check your connection.",
+    "forbidden": "You do not have permission for this action",
+    "tooManyRequests": "Too many requests. Please wait a moment.",
+    "server": "Server error. Please try again later.",
+    "refused": "Request refused: {reason}",
+    "unexpected": "An unexpected error occurred"
   }
 }

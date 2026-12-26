@@ -11,7 +11,7 @@ import {Branch} from '@/types';
 
 // ✅ isWarehouse is now required (no .optional())
 const branchSchema = z.object({
-    name: z.string().min(1, 'Name is required'),
+    name: z.string().min(1),
     address: z.string().optional(),
     isWarehouse: z.boolean(),
 });
@@ -27,6 +27,7 @@ interface BranchFormProps {
 export function BranchForm({branch, onSuccess, onCancel}: BranchFormProps) {
     const t = useTranslations('branches');
     const commonT = useTranslations('common');
+    const v = useTranslations('validation');
     const [submitting, setSubmitting] = useState(false);
 
     const {put, post} = useApi();
@@ -76,13 +77,13 @@ export function BranchForm({branch, onSuccess, onCancel}: BranchFormProps) {
             <Input
                 label={t('branchName')}
                 {...register('name')}
-                error={errors.name?.message}
+                error={errors.name && v('required')}
             />
 
             <Input
                 label={t('address')}
                 {...register('address')}
-                error={errors.address?.message}
+                error={errors.address && v('invalid')}
             />
 
             <div className="flex items-center gap-2">

@@ -5,12 +5,13 @@ import {AppError} from '../../core/errors/AppError';
  *
  * TypeORM ignores `undefined` in `where`, so a missing id would silently match an
  * arbitrary row: every id coming from a request must go through `requireId`.
+ * Ids are lower-cased because Postgres compares uuids regardless of case but JS does not.
  */
 export function requireId(value: unknown, label: string): string {
     if (typeof value !== 'string' || !value.trim()) {
         throw new AppError(`${label} is required`, 400);
     }
-    return value.trim();
+    return value.trim().toLowerCase();
 }
 
 /** Accept a number or a plain numeric string; anything else is NaN. */

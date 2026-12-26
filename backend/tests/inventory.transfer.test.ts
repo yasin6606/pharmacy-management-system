@@ -31,6 +31,7 @@ describe('InventoryService.transferStock', () => {
     it('rejects transfer to the same branch', async () => {
         (AppDataSource.transaction as jest.Mock).mockImplementation(async (cb) => {
             const manager = {
+                query: jest.fn(),
                 findOne: jest.fn().mockResolvedValue({
                     id: 'batch-1',
                     count: 10,
@@ -55,6 +56,7 @@ describe('InventoryService.transferStock', () => {
     it('rejects insufficient stock', async () => {
         (AppDataSource.transaction as jest.Mock).mockImplementation(async (cb) => {
             const manager = {
+                query: jest.fn(),
                 findOne: jest.fn().mockResolvedValue({id: 'batch-1', branchId: 'branch-a'}),
                 find: jest.fn().mockResolvedValue([{
                     id: 'batch-1',
@@ -94,6 +96,7 @@ describe('InventoryService.transferStock', () => {
 
         (AppDataSource.transaction as jest.Mock).mockImplementation(async (cb) => {
             const manager = {
+                query: jest.fn(),
                 findOne: jest.fn().mockResolvedValue({...sourceBatch}),
                 // no destination batch yet: only the source gets locked
                 find: jest.fn().mockResolvedValue([{...sourceBatch}]),
@@ -122,6 +125,7 @@ describe('InventoryService.transferStock', () => {
         const dest = {id: 'batch-2', count: 2, branchId: 'branch-b', drugId: 'drug-1'};
         (AppDataSource.transaction as jest.Mock).mockImplementation(async (cb) =>
             cb({
+                query: jest.fn(),
                 findOne: jest.fn().mockResolvedValue({...source}),
                 find: jest.fn().mockResolvedValue([source, dest]),
                 save: jest.fn(async (x) => x),
@@ -149,6 +153,7 @@ describe('InventoryService.transferStock', () => {
     it('throws when source batch is missing', async () => {
         (AppDataSource.transaction as jest.Mock).mockImplementation(async (cb) => {
             const manager = {
+                query: jest.fn(),
                 findOne: jest.fn().mockResolvedValue(null),
                 save: jest.fn(),
                 create: jest.fn(),

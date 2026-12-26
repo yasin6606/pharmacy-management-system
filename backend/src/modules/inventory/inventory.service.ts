@@ -158,7 +158,7 @@ export class InventoryService {
             drugId,
             branchId,
             expirationDate: data.expirationDate,
-            count: nonNegativeInt(data.count ?? 0, 'Batch count'),
+            count: nonNegativeInt(data.count === undefined ? 0 : data.count, 'Batch count'),
             isOffer: data.isOffer ?? false,
             exchangedQuantity: nonNegativeInt(data.exchangedQuantity ?? 0, 'exchangedQuantity'),
             purchasePrice: optionalPrice(data.purchasePrice, 'purchasePrice'),
@@ -221,6 +221,12 @@ export class InventoryService {
             if (source.branchId === targetBranchId) {
                 throw new AppError('Cannot transfer to the same branch', 400);
             }
+
+            // One transfer per drug at a time: a waiting transfer must see the destination
+            // batch an earlier one created instead of adding a duplicate.
+            await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+                `transfer:${source.drugId}`,
+            ]);
 
             // Lock source and destination together in id order (the same order sales use)
             // so that opposite transfers and sales cannot deadlock.

@@ -1,7 +1,17 @@
 import {PosController} from '../src/modules/integrations/pos/pos.controller';
+import {PosService} from '../src/modules/integrations/pos/pos.service';
 import {BehMellatAdapter} from '../src/modules/integrations/pos/adapters/BehMellatAdapter';
 
+jest.mock('../src/core/config/database', () => ({AppDataSource: {getRepository: jest.fn()}}));
+
 describe('POS', () => {
+    it.each([true, false])('confirm(%p) says when the session is gone', async (approved) => {
+        await expect(new PosService().confirm('BM-unknown', approved)).rejects.toMatchObject({
+            statusCode: 404,
+            code: 'POS_SESSION_NOT_FOUND',
+        });
+    });
+
     it.each([['false'], [undefined], [1]])('confirm rejects approved=%p', async (approved) => {
         const service = {confirm: jest.fn()};
         const next = jest.fn();

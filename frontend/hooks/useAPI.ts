@@ -1,20 +1,26 @@
 'use client';
 import {useCallback} from 'react';
+import {useLocale, useTranslations} from 'next-intl';
 import {apiGet, apiPost, apiPut, apiPatch, apiDelete, ApiError} from '@/lib/api';
 import {useError} from '@/context/ErrorContext';
 import {clientLog} from '@/lib/logger';
 
-function userFacingMessage(error: ApiError): string {
-    if (error.status === 0) return error.message;
-    if (error.status === 403) return error.message || 'You do not have permission for this action';
-    if (error.status === 404) return error.message || 'Resource not found';
-    if (error.status === 429) return 'Too many requests – please wait a moment';
-    if (error.status >= 500) return 'Server error – please try again later';
-    return error.message || 'Request failed';
+type Translate = (key: string, values?: Record<string, string>) => string;
+
+function userFacingMessage(error: ApiError, t: Translate, locale: string): string {
+    if (error.code === 'TIMEOUT') return t('timeout');
+    if (error.status === 0) return t('network');
+    if (error.status === 403) return t('forbidden');
+    if (error.status === 429) return t('tooManyRequests');
+    if (error.status >= 500) return t('server');
+    // The server explains refusals in English only; give other languages a readable lead-in
+    return locale === 'en' ? error.message : t('refused', {reason: error.message});
 }
 
 export function useApi() {
     const {addError} = useError();
+    const t = useTranslations('errors');
+    const locale = useLocale();
 
     const handleError = useCallback(
         (error: unknown) => {
@@ -36,7 +42,7 @@ export function useApi() {
                 });
 
                 addError({
-                    message: userFacingMessage(error),
+                    message: userFacingMessage(error, t as Translate, locale),
                     status: error.status,
                     code: error.code,
                     requestId: error.requestId,
@@ -49,11 +55,11 @@ export function useApi() {
                 message: error instanceof Error ? error.message : String(error),
             });
             addError({
-                message: 'An unexpected error occurred',
+                message: t('unexpected'),
                 severity: 'error',
             });
         },
-        [addError]
+        [addError, t, locale]
     );
 
     const get = useCallback(

@@ -2,7 +2,7 @@
 import {useCallback, useEffect, useState} from 'react';
 import {useLocale, useTranslations} from 'next-intl';
 import {useAuth} from '@/context/AuthContext';
-import {isPosLocked, useSalesTabs} from '@/context/SalesTabsContext';
+import {mustKeepTab, useSalesTabs} from '@/context/SalesTabsContext';
 import {useApi} from '@/hooks/useAPI';
 import {localDateString} from '@/lib/date';
 import {formatIRR} from '@/lib/currency';
@@ -81,9 +81,9 @@ export default function SalesPage() {
                         >
                             {patientLabel(tab.id)}
                             {/* Closing would lose track of a card charge or a sale being saved */}
-                            {!isPosLocked(getPayment(tab.id)) && !getPayment(tab.id).busy && (
+                            {!mustKeepTab(getPayment(tab.id)) && (
                                 <span
-                                    className="ms-1 cursor-pointer opacity-0 group-hover:opacity-100"
+                                    className="ms-1 cursor-pointer md:opacity-0 md:group-hover:opacity-100"
                                     onClick={(e) => {
                                         e.stopPropagation();
                                         removeTab(tab.id);

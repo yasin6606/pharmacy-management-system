@@ -22,6 +22,7 @@ type Customer = {
 export default function CustomersPage() {
     const t = useTranslations('customers');
     const c = useTranslations('common');
+    const salesT = useTranslations('sales');
     const {get, post} = useApi();
     const latestRequest = useRef(0);
     const [items, setItems] = useState<Customer[]>([]);
@@ -137,7 +138,7 @@ export default function CustomersPage() {
                                 <TableCell>{customer.nationalId || '—'}</TableCell>
                                 <TableCell>{customer.allergies || '—'}</TableCell>
                                 <TableCell>
-                                    {customer.defaultInsuranceProvider || 'none'}{' '}
+                                    {salesT(`insuranceProviders.${customer.defaultInsuranceProvider || 'none'}` as any)}{' '}
                                     {customer.defaultInsuranceMemberId || ''}
                                 </TableCell>
                             </TableRow>

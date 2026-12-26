@@ -14,9 +14,9 @@ import {fetchAllPages} from '@/lib/fetchAllPages';
 import {Spinner} from '@/components/ui/Spinner';
 
 const lossReportSchema = z.object({
-    drugId: z.string().uuid('Please select a drug'),
-    quantity: z.number().int().positive('Quantity must be positive'),
-    reason: z.string().min(1, 'Reason is required'),
+    drugId: z.string().uuid(),
+    quantity: z.number().int().positive(),
+    reason: z.string().min(1),
 });
 
 type LossReportFormData = z.infer<typeof lossReportSchema>;
@@ -29,6 +29,7 @@ interface LossReportFormProps {
 export function LossReportForm({onSuccess, onCancel}: LossReportFormProps) {
     const t = useTranslations('lossReports');
     const commonT = useTranslations('common');
+    const v = useTranslations('validation');
     const {user} = useAuth();
     const [submitting, setSubmitting] = useState(false);
     const [drugs, setDrugs] = useState<Drug[]>([]);
@@ -86,7 +87,7 @@ export function LossReportForm({onSuccess, onCancel}: LossReportFormProps) {
                 label={t('selectDrug')}
                 options={drugOptions}
                 {...register('drugId')}
-                error={errors.drugId?.message}
+                error={errors.drugId && v('selectOption')}
             />
 
             <Input
@@ -94,13 +95,13 @@ export function LossReportForm({onSuccess, onCancel}: LossReportFormProps) {
                 type="number"
                 min={1}
                 {...register('quantity', {valueAsNumber: true})}
-                error={errors.quantity?.message}
+                error={errors.quantity && v('positiveWhole')}
             />
 
             <Input
                 label={t('reason')}
                 {...register('reason')}
-                error={errors.reason?.message}
+                error={errors.reason && v('required')}
                 placeholder={t('reasonPlaceholder')}
             />
 

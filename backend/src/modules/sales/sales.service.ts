@@ -10,9 +10,12 @@ import {v4 as uuidv4} from 'uuid';
 import {paginate} from '../../core/utils/pagination';
 import {Branch} from '../branches/entities/Branch';
 import {SettingsService} from '../settings/settings.service';
-import {positiveInt, requireId} from '../inventory/validators';
+import {nonNegativeInt, positiveInt, requireId} from '../inventory/validators';
 import {dayBounds} from './dayBounds';
+import {CashShift} from '../shifts/entities/CashShift';
+import {EntityManager} from 'typeorm';
 
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const PAYMENT_METHODS = ['cash', 'transfer', 'pos', 'credit'];
 const INSURANCE_PROVIDERS = ['none', 'tamin', 'salamat', 'mosalah', 'other'];
 
@@ -30,6 +33,27 @@ export type SalePaymentInput = {
     insuranceMemberId?: string;
 };
 
+export type SaleOptions = {
+    /** Client-generated uuid that becomes the basket id: a retry returns the first sale */
+    requestId?: string;
+    /** Patient total shown to the cashier (IRR); the sale is refused if it no longer holds */
+    expectedPatientShare?: number;
+};
+
+type SaleLine = {drugBatchId: string; quantity: number};
+
+/** Serialise transactions that use the same key; released on commit or rollback. */
+function lockKey(manager: EntityManager, key: string) {
+    return manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [key]);
+}
+
+/** Units per batch, comparable between a request and the rows of a recorded basket. */
+function basketContents(lines: SaleLine[]) {
+    const units = new Map<string, number>();
+    for (const l of lines) units.set(l.drugBatchId, (units.get(l.drugBatchId) ?? 0) + l.quantity);
+    return JSON.stringify([...units].sort(([a], [b]) => (a < b ? -1 : 1)));
+}
+
 export class SalesService {
     private saleRepo = AppDataSource.getRepository(SaleTransaction);
     private batchRepo = AppDataSource.getRepository(DrugBatch);
@@ -40,7 +64,8 @@ export class SalesService {
         items: {drugBatchId: string; quantity: number; prescriptionRef?: string}[],
         employeeId: string,
         branchId: string,
-        payment: SalePaymentInput = {method: 'cash'}
+        payment: SalePaymentInput = {method: 'cash'},
+        options: SaleOptions = {}
     ) {
         if (!branchId) throw new AppError('No branch assigned', 400);
         if (!Array.isArray(items) || !items.length) {
@@ -76,12 +101,54 @@ export class SalesService {
             throw new AppError('POS reference is required for card payments', 400);
         }
 
+        const requestId =
+            options.requestId == null ? null : requireId(options.requestId, 'requestId');
+        if (requestId && !UUID.test(requestId)) {
+            throw new AppError('requestId must be a UUID', 400);
+        }
+        const expectedPatientShare =
+            options.expectedPatientShare == null
+                ? null
+                : nonNegativeInt(options.expectedPatientShare, 'expectedPatientShare');
+
         const coveragePercent =
             insuranceProvider === 'none'
                 ? 0
                 : await this.settingsService.getDefaultInsuranceCoveragePercent();
 
         return AppDataSource.transaction(async (manager) => {
+            if (requestId) {
+                await lockKey(manager, `sale:${requestId}`);
+                const recorded = await this.findRecordedSale(
+                    manager,
+                    requestId,
+                    branchId,
+                    lines,
+                    paymentMethod
+                );
+                if (recorded) return recorded;
+            }
+            if (paymentMethod === 'pos') {
+                await lockKey(manager, `pos:${posReference}`);
+                const used = await manager.findOne(SaleTransaction, {
+                    where: {posReference, paymentMethod: 'pos'},
+                    select: ['id'],
+                });
+                if (used) {
+                    throw new AppError('This card payment was already used for another sale', 409, {
+                        code: 'POS_REFERENCE_USED',
+                    });
+                }
+            }
+            if (paymentMethod === 'cash') {
+                // Makes a closing shift wait for this sale, or this sale wait for the close
+                await manager.findOne(CashShift, {
+                    where: {branchId, status: 'open'},
+                    select: ['id'],
+                    lock: {mode: 'pessimistic_read'},
+                });
+            }
+
             const franchiseSetting = await manager.findOne(Settings, {
                 where: {key: 'franchise_amount'},
             });
@@ -93,7 +160,7 @@ export class SalesService {
             });
             const applyFranchise = branch?.hasFranchise ?? false;
 
-            const basketId = uuidv4();
+            const basketId = requestId ?? uuidv4();
             let firstSaleId: string | null = null;
             let saleIndex = 0;
             let basketInsuranceCoverage = 0;
@@ -124,6 +191,13 @@ export class SalesService {
                     throw new AppError(`Batch ${item.drugBatchId} does not belong to your branch`, 400);
                 }
 
+                if (batch.sellingPrice == null || !Number.isFinite(Number(batch.sellingPrice))) {
+                    throw new AppError(
+                        `Batch ${item.drugBatchId} has no selling price. Set a price before selling it.`,
+                        400
+                    );
+                }
+
                 const drug = await manager.findOne(Drug, {
                     where: {id: batch.drugId},
                     select: ['id', 'insuranceEligible', 'name', 'isControlled'],
@@ -133,7 +207,7 @@ export class SalesService {
                 // Keep the in-memory row current: a batch may appear on several lines
                 batch.count -= item.quantity;
 
-                const unitPrice = Math.round(Number(batch.sellingPrice ?? 0));
+                const unitPrice = Math.round(Number(batch.sellingPrice));
                 const lineTotal = unitPrice * item.quantity;
 
                 // Only formulary/eligible drugs share with insurer
@@ -147,6 +221,9 @@ export class SalesService {
                 basketPatientShare += patientShareAmount;
 
                 const saleInsert = await manager.insert(SaleTransaction, {
+                    // Not the default now(): that is the transaction start, which can precede
+                    // the close of a shift this sale waited for
+                    soldDate: () => 'clock_timestamp()',
                     drugBatchId: item.drugBatchId,
                     quantity: item.quantity,
                     unitPrice,
@@ -213,6 +290,14 @@ export class SalesService {
                 basketPatientShare += fee;
             }
 
+            if (expectedPatientShare !== null && expectedPatientShare !== basketPatientShare) {
+                throw new AppError(
+                    `The total changed to ${basketPatientShare} IRR (was ${expectedPatientShare}). Review the basket and try again.`,
+                    409,
+                    {code: 'SALE_TOTAL_CHANGED'}
+                );
+            }
+
             return {
                 basketId,
                 currency: 'IRR',
@@ -222,6 +307,44 @@ export class SalesService {
                 coveragePercent: insuranceProvider === 'none' ? 0 : coveragePercent,
             };
         });
+    }
+
+    /** Summary of the sale already recorded under this request id, or null if there is none. */
+    private async findRecordedSale(
+        manager: EntityManager,
+        basketId: string,
+        branchId: string,
+        lines: SaleLine[],
+        paymentMethod: string
+    ) {
+        const rows = await manager.find(SaleTransaction, {where: {basketId}});
+        if (!rows.length) return null;
+        if (
+            rows[0].branchId !== branchId ||
+            rows[0].paymentMethod !== paymentMethod ||
+            basketContents(rows) !== basketContents(lines)
+        ) {
+            // Reporting success here would hide that the edited basket was never sold
+            throw new AppError(
+                'This basket was already recorded with different contents. Check the sales records.',
+                409,
+                {code: 'SALE_ALREADY_RECORDED'}
+            );
+        }
+
+        const sum = (list: SaleTransaction[], key: 'insuranceCoverageAmount' | 'patientShareAmount' | 'totalPrice') =>
+            list.reduce((total, r) => total + Number(r[key] || 0), 0);
+        const insured = rows.filter((r) => r.insuranceProvider !== 'none');
+        const coverage = sum(rows, 'insuranceCoverageAmount');
+        const insuredTotal = sum(insured, 'totalPrice');
+        return {
+            basketId,
+            currency: 'IRR',
+            insuranceProvider: insured[0]?.insuranceProvider ?? ('none' as InsuranceProvider),
+            insuranceCoverageAmount: coverage,
+            patientShareAmount: sum(rows, 'patientShareAmount'),
+            coveragePercent: insuredTotal ? Math.round((coverage / insuredTotal) * 100) : 0,
+        };
     }
 
     private applySaleFilters(

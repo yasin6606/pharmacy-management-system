@@ -43,6 +43,7 @@ describe('errorHandler', () => {
         ['23502', 400, 'DATABASE_ERROR'], // not null
         ['23505', 409, 'CONFLICT'], // unique
         ['23503', 409, 'CONFLICT'], // foreign key
+        ['40P01', 409, 'CONFLICT'], // deadlock
         ['42P01', 500, 'DATABASE_ERROR'], // missing table
     ])('maps database error %s to %i', (sqlState, status, code) => {
         const res = mockRes();

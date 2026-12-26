@@ -25,6 +25,10 @@ function databaseErrorResponse(sqlState: unknown): {status: number; code: string
             message: 'The record is in use, or refers to a record that does not exist',
         };
     }
+    // Deadlock or serialization failure: nothing was saved, the same request can succeed
+    if (state === '40P01' || state === '40001') {
+        return {status: 409, code: 'CONFLICT', message: 'Another change was in progress, please retry'};
+    }
     // Class 22 = bad data (invalid uuid, number out of range); 23502/23514 = missing or disallowed value
     if (state.startsWith('22') || state === '23502' || state === '23514') {
         return {status: 400, code: 'DATABASE_ERROR', message: 'Invalid value in request'};

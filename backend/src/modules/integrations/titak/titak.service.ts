@@ -74,6 +74,13 @@ export class TitakService {
 
         await AppDataSource.transaction(async (manager) => {
             await manager.update(Drug, {id: drugId}, {lastPriceUpdateDate: new Date()});
+            // Lock in id order, as sales do, so the bulk update cannot deadlock with them
+            await manager.find(DrugBatch, {
+                select: {id: true},
+                where: {drugId},
+                order: {id: 'ASC'},
+                lock: {mode: 'pessimistic_write'},
+            });
             await manager.update(DrugBatch, {drugId}, {sellingPrice: newPrice});
         });
 

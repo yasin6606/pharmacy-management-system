@@ -4,7 +4,7 @@ import {AuthService} from './auth.service';
 import {validate} from '../../core/middleware/validation';
 import {changePasswordSchema, loginSchema} from './dto/auth.dto';
 import {authMiddleware} from '../../core/middleware/auth';
-import {loginRateLimit} from '../../core/middleware/rateLimit';
+import {changePasswordRateLimit, loginRateLimit} from '../../core/middleware/rateLimit';
 import container from '../../container';
 
 const router = Router();
@@ -26,6 +26,12 @@ router.post('/logout', authMiddleware, authController.logout);
 router.get('/me', authMiddleware, authController.me);
 
 /** PUT /api/v1/auth/change-password — change own password; signs out other sessions */
-router.put('/change-password', authMiddleware, validate(changePasswordSchema), authController.changePassword);
+router.put(
+    '/change-password',
+    authMiddleware,
+    changePasswordRateLimit,
+    validate(changePasswordSchema),
+    authController.changePassword
+);
 
 export default router;

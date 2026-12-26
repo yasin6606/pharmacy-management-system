@@ -1,6 +1,7 @@
 'use client';
 import {useState, useEffect} from 'react';
 import {useTranslations, useLocale} from 'next-intl';
+import {formatDate} from '@/lib/date';
 import {useApi} from '@/hooks/useAPI';
 import {useRole} from '@/hooks/useRole';
 import {Sale, Branch} from '@/types';
@@ -208,7 +209,7 @@ export default function CreditsPage() {
                                                 </div>
                                                 <div className="flex items-center gap-1">
                                                     <Calendar className="h-4 w-4 text-muted-foreground" />
-                                                    <span>{new Date(group.date).toLocaleDateString()}</span>
+                                                    <span>{formatDate(group.date, locale)}</span>
                                                 </div>
                                             </div>
                                             <div className="flex items-center gap-4 ml-4">

@@ -93,6 +93,12 @@ describe('EmployeesService', () => {
         expect(saved).not.toHaveProperty('currentBranch');
     });
 
+    it('protects the last manager whatever the case of the id', async () => {
+        employeeRepo.findOne.mockResolvedValue({id: 'boss', role: 'manager'});
+        await expect(service.update('BOSS', {isActive: false})).rejects.toMatchObject({statusCode: 409});
+        await expect(service.delete('BOSS')).rejects.toMatchObject({statusCode: 409});
+    });
+
     it.each([[{role: 'junior' as any}], [{isActive: false}]])(
         'the last active manager cannot be changed to %p',
         async (change) => {

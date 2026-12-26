@@ -13,9 +13,9 @@ import {fetchAllPages} from '@/lib/fetchAllPages';
 import {Spinner} from '@/components/ui/Spinner';
 
 const addBatchSchema = z.object({
-    branchId: z.string().uuid('Please select a branch'),
-    expirationDate: z.string().min(1, 'Expiration date is required'),
-    count: z.number().int().min(0, 'Count must be non-negative'),
+    branchId: z.string().uuid(),
+    expirationDate: z.string().min(1),
+    count: z.number().int().min(0),
     isOffer: z.boolean(),
     exchangedQuantity: z.number().int().min(0),
     purchasePrice: z.number().positive().optional().nullable(),
@@ -37,6 +37,7 @@ interface AddBatchFormProps {
 export function AddBatchForm({drugId, onSuccess, onCancel}: AddBatchFormProps) {
     const t = useTranslations('inventory');
     const commonT = useTranslations('common');
+    const v = useTranslations('validation');
     const [submitting, setSubmitting] = useState(false);
     const [branches, setBranches] = useState<Branch[]>([]);
     const [loadingBranches, setLoadingBranches] = useState(true);
@@ -104,14 +105,14 @@ export function AddBatchForm({drugId, onSuccess, onCancel}: AddBatchFormProps) {
                 label={t('branch')}
                 options={branchOptions}
                 {...register('branchId')}
-                error={errors.branchId?.message}
+                error={errors.branchId && v('selectOption')}
             />
 
             <Input
                 label={t('expirationDate')}
                 type="date"
                 {...register('expirationDate')}
-                error={errors.expirationDate?.message}
+                error={errors.expirationDate && v('required')}
             />
 
             <Input
@@ -119,7 +120,7 @@ export function AddBatchForm({drugId, onSuccess, onCancel}: AddBatchFormProps) {
                 type="number"
                 min={0}
                 {...register('count', {valueAsNumber: true})}
-                error={errors.count?.message}
+                error={errors.count && v('wholeNumber')}
             />
 
             <Input
@@ -128,7 +129,7 @@ export function AddBatchForm({drugId, onSuccess, onCancel}: AddBatchFormProps) {
                 step="0.01"
                 min={0}
                 {...register('purchasePrice', {setValueAs: optionalNumber})}
-                error={errors.purchasePrice?.message}
+                error={errors.purchasePrice && v('positiveOrBlank')}
             />
 
             <Input
@@ -137,7 +138,7 @@ export function AddBatchForm({drugId, onSuccess, onCancel}: AddBatchFormProps) {
                 step="0.01"
                 min={0}
                 {...register('sellingPrice', {setValueAs: optionalNumber})}
-                error={errors.sellingPrice?.message}
+                error={errors.sellingPrice && v('positiveOrBlank')}
             />
 
             <div className="flex items-center gap-2">
@@ -157,7 +158,7 @@ export function AddBatchForm({drugId, onSuccess, onCancel}: AddBatchFormProps) {
                 type="number"
                 min={0}
                 {...register('exchangedQuantity', {valueAsNumber: true})}
-                error={errors.exchangedQuantity?.message}
+                error={errors.exchangedQuantity && v('wholeNumber')}
             />
 
             <div className="flex justify-end gap-2 pt-2">

@@ -1,6 +1,7 @@
 'use client';
 import {useState, useEffect} from 'react';
 import {useTranslations, useLocale} from 'next-intl';
+import {formatDateTime} from '@/lib/date';
 import {useApi} from '@/hooks/useAPI';
 import {useRole} from '@/hooks/useRole';
 import {Sale, Branch, PaginatedResponse} from '@/types';
@@ -104,7 +105,7 @@ export default function SalesRecordsPage() {
                                     {sales.map((s) => (
                                         <TableRow key={s.id}>
                                             <TableCell className="whitespace-nowrap text-xs sm:text-sm">
-                                                {new Date(s.soldDate).toLocaleString()}
+                                                {formatDateTime(s.soldDate, locale)}
                                             </TableCell>
                                             <TableCell className="font-medium text-xs sm:text-sm">
                                                 {s.drugBatch?.drug?.name || '—'}

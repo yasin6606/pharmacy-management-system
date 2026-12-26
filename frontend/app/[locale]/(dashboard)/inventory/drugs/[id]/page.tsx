@@ -15,6 +15,7 @@ import {Spinner} from '@/components/ui/Spinner';
 import {ArrowLeft, Pencil, Plus, RefreshCw, AlertTriangle, Package} from 'lucide-react';
 import {DrugForm} from '@/components/forms/DrugForm';
 import {AddBatchForm} from '@/components/forms/AddBatchForm';
+import {formatDate, formatDateTime} from '@/lib/date';
 import {useApi} from "@/hooks/useAPI"; // You'll need to create this or use inline modal
 
 export default function DrugDetailPage() {
@@ -137,12 +138,12 @@ export default function DrugDetailPage() {
                     </div>
                     <div>
                         <p className="text-sm font-medium text-muted-foreground">{inventoryT('enteringDate')}</p>
-                        <p className="text-foreground">{new Date(drug.enteringDate).toLocaleDateString()}</p>
+                        <p className="text-foreground">{formatDate(drug.enteringDate, locale)}</p>
                     </div>
                     <div>
                         <p className="text-sm font-medium text-muted-foreground">{inventoryT('lastPriceUpdate')}</p>
                         <p className="text-foreground">
-                            {drug.lastPriceUpdateDate ? new Date(drug.lastPriceUpdateDate).toLocaleString() : '—'}
+                            {drug.lastPriceUpdateDate ? formatDateTime(drug.lastPriceUpdateDate, locale) : '—'}
                         </p>
                     </div>
                 </CardContent>
@@ -187,7 +188,7 @@ export default function DrugDetailPage() {
                                                 <TableCell>{batch.branch?.name || '—'}</TableCell>
                                                 <TableCell>
                                                     <div className="flex items-center gap-1">
-                                                        {new Date(batch.expirationDate).toLocaleDateString()}
+                                                        {formatDate(batch.expirationDate, locale)}
                                                         {isExpiringSoon && (
                                                             <span title={inventoryT('expiringSoon')}> <AlertTriangle
                                                                 className="h-4 w-4 text-amber-500"/> </span>

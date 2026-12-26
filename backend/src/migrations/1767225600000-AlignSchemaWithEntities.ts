@@ -43,6 +43,8 @@ const INDEXES: [string, string, string, boolean][] = [
     ['drug_interactions', 'IDX_fec8ea5e7f04acb5fec7c70d0f', 'drug_a_id, drug_b_id', true],
     ['drugs', 'IDX_7474c5cc436000c725bd92e07b', 'barcode', false],
     ['notification_outbox', 'IDX_4be25232396370a72f99b6be6b', 'recipient', false],
+    ['sales_transactions', 'IDX_sales_transactions_basket_id', 'basket_id', false],
+    ['sales_transactions', 'IDX_sales_transactions_pos_reference', 'pos_reference', false],
 ];
 
 /** Tables whose ids BaselinePharmacyOps defaulted to gen_random_uuid() */
@@ -88,6 +90,17 @@ export class AlignSchemaWithEntities1767225600000 implements MigrationInterface 
 
         // numeric(10,2) overflowed on franchise fees of 100,000,000 rials and more
         await queryRunner.query(`ALTER TABLE settings ALTER COLUMN value TYPE numeric(15,2)`);
+
+        // Login lower-cases its input, but staff edits used to store emails as typed.
+        // Accounts whose normalised email is shared are left for a manager to resolve.
+        await queryRunner.query(`
+            UPDATE employees e SET email = lower(trim(e.email))
+            WHERE e.email <> lower(trim(e.email))
+              AND NOT EXISTS (
+                SELECT 1 FROM employees o
+                WHERE o.id <> e.id AND lower(trim(o.email)) = lower(trim(e.email))
+              )
+        `);
 
         for (const [table, name, columns, unique] of INDEXES) {
             await queryRunner.query(

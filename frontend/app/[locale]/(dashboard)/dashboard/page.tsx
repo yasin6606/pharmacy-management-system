@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import {DrugBatch, LossReport, PaginatedResponse, Sale} from '@/types';
 import {cn} from '@/lib/utils';
-import {localDateString} from '@/lib/date';
+import {localDateString, formatDate, formatTime} from '@/lib/date';
 import {formatIRR} from '@/lib/currency';
 
 type CatalogStats = {totalDrugs: number; totalBatches: number; totalUnits: number};
@@ -118,7 +118,7 @@ export default function DashboardPage() {
                         {t('welcome')}, {user?.fullName}
                     </h1>
                     <p className="text-[var(--color-muted-foreground)] text-xs sm:text-sm mt-0.5">
-                        {new Date().toLocaleDateString(undefined, {
+                        {formatDate(new Date(), locale, {
                             weekday: 'long',
                             month: 'long',
                             day: 'numeric',
@@ -195,10 +195,7 @@ export default function DashboardPage() {
                                     {recentSales.map((sale) => (
                                         <TableRow key={sale.id}>
                                             <TableCell className="whitespace-nowrap">
-                                                {new Date(sale.soldDate).toLocaleTimeString([], {
-                                                    hour: '2-digit',
-                                                    minute: '2-digit',
-                                                })}
+                                                {formatTime(sale.soldDate, locale)}
                                             </TableCell>
                                             <TableCell className="font-medium">
                                                 {sale.drugBatch?.drug?.name || '—'}
