@@ -23,6 +23,7 @@ RUN npm install --omit=dev --no-audit --no-fund \
     && npm cache clean --force
 
 COPY --from=builder /app/dist ./dist
+COPY assets ./assets
 
 RUN addgroup -S app && adduser -S app -G app \
     && chown -R app:app /app

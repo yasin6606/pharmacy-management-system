@@ -426,7 +426,7 @@ Prefix: `/api/v1`. Success: `{ success: true, data }`.
 | GET | `/sales`, `/sales/summary` | List / aggregates |
 | POST | `/sales/batch` | Atomic basket sale. Optional `requestId` (uuid; a retry returns the first sale), `replacesRequestIds` (abandoned attempts; 409 `SALE_ALREADY_RECORDED` if one was saved) and `expectedPatientShare` (409 `SALE_TOTAL_CHANGED` if the total differs) |
 | PATCH | `/sales/basket/:id/pay` | Mark credit paid |
-| POST/GET | `/integrations/pos/*` | Terminal lifecycle |
+| POST/GET | `/integrations/pos/*` | Terminal lifecycle. `initiate` takes an optional `requestId` (uuid; a repeat returns the first charge) and `GET requests/:requestId` finds a charge whose reply was lost |
 
 ### Ops (role-gated)
 

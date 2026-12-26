@@ -3,6 +3,8 @@ import {PosService} from './pos.service';
 import {AppError} from '../../../core/errors/AppError';
 import {asyncHandler} from '../../../core/utils/asyncHandler';
 
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
 export class PosController {
     constructor(private posService: PosService) {}
 
@@ -12,8 +14,21 @@ export class PosController {
         if (terminalId != null && typeof terminalId !== 'string') {
             throw new AppError('terminalId must be a string', 400);
         }
-        const data = await this.posService.initiate(amount, terminalId ?? undefined);
+        const requestId = req.body?.requestId;
+        if (requestId != null && !(typeof requestId === 'string' && UUID.test(requestId))) {
+            throw new AppError('requestId must be a UUID', 400);
+        }
+        const data = await this.posService.initiate(
+            amount,
+            terminalId ?? undefined,
+            requestId ? {employeeId: req.user.userId, requestId} : undefined
+        );
         res.status(201).json({success: true, data});
+    });
+
+    findRequest = asyncHandler(async (req: Request, res: Response) => {
+        const data = await this.posService.findRequest(req.user.userId, String(req.params.requestId));
+        res.json({success: true, data});
     });
 
     confirm = asyncHandler(async (req: Request, res: Response) => {

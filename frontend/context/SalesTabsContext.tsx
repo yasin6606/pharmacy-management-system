@@ -17,7 +17,7 @@ export interface BasketItem {
 
 export type PaymentMethod = 'cash' | 'transfer' | 'pos' | 'credit';
 export type InsuranceProvider = 'none' | 'tamin' | 'salamat' | 'mosalah' | 'other';
-export type PosStatus = 'idle' | 'pending' | 'approved' | 'failed';
+export type PosStatus = 'idle' | 'starting' | 'pending' | 'approved' | 'failed';
 
 /** The exact sale request last sent for a tab, so a retry can never become a second sale. */
 export interface SaleAttempt {
@@ -38,9 +38,11 @@ export interface TabPayment {
     insuranceMemberId: string;
     posStatus: PosStatus;
     posReference: string;
+    /** Chosen and stored before a charge is started, to find it again if the reply is lost. */
+    posRequestId: string;
     /** Amount sent to the terminal; the sale may only complete for exactly this amount. */
     posAmount: number;
-    posError: '' | 'start' | 'declined' | 'confirm' | 'expired';
+    posError: '' | 'start' | 'startCheck' | 'startUnknown' | 'declined' | 'confirm' | 'expired';
     saleError: '' | 'total' | 'posUsed' | 'recorded';
     saleAttempt: SaleAttempt | null;
     /** A request for this tab is in flight. Never persisted. */
@@ -56,6 +58,7 @@ const EMPTY_PAYMENT: TabPayment = {
     insuranceMemberId: '',
     posStatus: 'idle',
     posReference: '',
+    posRequestId: '',
     posAmount: 0,
     posError: '',
     saleError: '',
@@ -65,9 +68,9 @@ const EMPTY_PAYMENT: TabPayment = {
 
 const EMPTY_BASKET: BasketItem[] = [];
 
-/** A charge is open on (or already taken by) the card terminal. */
+/** A charge is open on (or already taken by) the card terminal, or may be. */
 export function isPosLocked(payment: TabPayment) {
-    return payment.posStatus === 'pending' || payment.posStatus === 'approved';
+    return ['starting', 'pending', 'approved'].includes(payment.posStatus);
 }
 
 /** Closing the tab could lose a card charge, or a sale whose outcome is unknown. */
