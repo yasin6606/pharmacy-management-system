@@ -28,10 +28,10 @@ export class PosService {
      */
     async initiate(amount: number, terminalId?: string) {
         this.purgeExpired();
-        if (!Number.isFinite(amount) || amount <= 0) {
+        const rounded = Math.round(amount);
+        if (!Number.isFinite(rounded) || rounded <= 0) {
             throw new AppError('POS amount must be a positive number (IRR)', 400);
         }
-        const rounded = Math.round(amount);
         const terminal =
             (terminalId || (await this.settings.getIntegration('pos_terminal_id')) || 'DEFAULT').trim();
 

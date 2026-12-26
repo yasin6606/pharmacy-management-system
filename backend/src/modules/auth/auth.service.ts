@@ -4,6 +4,8 @@ import {EmployeeSession} from './entities/EmployeeSession';
 import bcrypt from 'bcryptjs';
 import {signToken} from '../../core/utils/jwt';
 import {AppError} from '../../core/errors/AppError';
+import {BCRYPT_ROUNDS} from '../../core/utils/passwordPolicy';
+import {IsNull, Not} from 'typeorm';
 
 /**
  * Strip sensitive fields before any employee object leaves the service layer.
@@ -68,6 +70,32 @@ export class AuthService {
             .where('employee_id = :employeeId', {employeeId})
             .andWhere('logout_time IS NULL')
             .execute();
+    }
+
+    /** Change own password. Keeps the calling session and closes all others. */
+    async changePassword(
+        userId: string,
+        sessionId: string,
+        currentPassword: string,
+        newPassword: string
+    ) {
+        const employee = await this.employeeRepo.findOne({where: {id: userId}});
+        if (!employee) throw new AppError('User not found', 404);
+
+        // 400, not 401: the session is valid, and clients sign out on 401
+        if (!(await bcrypt.compare(currentPassword, employee.passwordHash))) {
+            throw new AppError('Current password is incorrect', 400);
+        }
+
+        const passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
+        await AppDataSource.transaction(async (manager) => {
+            await manager.update(Employee, userId, {passwordHash});
+            await manager.update(
+                EmployeeSession,
+                {employeeId: userId, id: Not(sessionId), logoutTime: IsNull()},
+                {logoutTime: new Date()}
+            );
+        });
     }
 
     async getProfile(userId: string) {

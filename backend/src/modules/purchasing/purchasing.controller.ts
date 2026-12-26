@@ -1,6 +1,7 @@
 import {Request, Response} from 'express';
 import {PurchasingService} from './purchasing.service';
 import {asyncHandler} from '../../core/utils/asyncHandler';
+import {AppError} from '../../core/errors/AppError';
 import multer from 'multer';
 
 const upload = multer({storage: multer.memoryStorage()});
@@ -21,9 +22,9 @@ export class PurchasingController {
     uploadInvoice = [
         upload.single('invoice'),
         asyncHandler(async (req: Request, res: Response) => {
-            // TypeScript now knows req.file because of multer's type extension
+            if (!req.file) throw new AppError('Invoice file is required', 400);
             const preview = await this.purchasingService.processInvoiceImage(
-                req.file!.buffer
+                req.file.buffer
             );
             res.json({success: true, data: preview});
         }),

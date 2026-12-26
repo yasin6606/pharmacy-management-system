@@ -53,7 +53,7 @@ Careful implementation of capabilities that were previously missing for real Ira
 
 - Insurance/POS adapters are **sandbox** until real credentials and terminal SDKs are configured.
 - Offline queue does **not** mutate stock locally.
-- Prefer `TYPEORM_SYNCHRONIZE=false` and run **`BaselinePharmacyOps`** (or generate further migrations) in production.
+- Keep `TYPEORM_SYNCHRONIZE=false` in production; the backend applies migrations at startup.
 - Users must **re-login** after logout or JWT secret rotation.
 
 ## Rebuild

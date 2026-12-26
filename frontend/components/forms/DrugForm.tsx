@@ -8,6 +8,7 @@ import {Input} from '@/components/ui/Input';
 import {Button} from '@/components/ui/Button';
 import {apiPost, apiPut} from '@/lib/api';
 import {Drug} from '@/types';
+import {localDateString} from '@/lib/date';
 
 const drugSchema = z.object({
     name: z.string().min(1, 'Drug name is required'),
@@ -58,7 +59,7 @@ export function DrugForm({drug, onSuccess, onCancel}: DrugFormProps) {
                   name: '',
                   brand: '',
                   company: '',
-                  enteringDate: new Date().toISOString().split('T')[0],
+                  enteringDate: localDateString(),
                   titakCode: '',
                   insuranceEligible: false,
                   insuranceCode: '',

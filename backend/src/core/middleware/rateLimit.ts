@@ -78,12 +78,13 @@ export class RedisRateLimitStore implements RateLimitStore {
         const redisKey = `rl:${key}`;
         const count = await this.client.incr(redisKey);
 
-        // First hit in this window → set TTL
-        if (count === 1) {
+        // New window, or a key left without a TTL by a crash between INCR and PEXPIRE
+        let ttl = await this.client.pttl(redisKey);
+        if (ttl < 0) {
             await this.client.pexpire(redisKey, windowMs);
+            ttl = windowMs;
         }
 
-        const ttl = await this.client.pttl(redisKey);
         const resetAt = Date.now() + (ttl > 0 ? ttl : windowMs);
         return {count, resetAt};
     }
@@ -120,6 +121,8 @@ export function setRateLimitStore(store: RateLimitStore) {
 export interface RateLimitOptions {
     windowMs: number;
     max: number;
+    /** Separates this limiter's counters from other limiters on the same store */
+    prefix?: string;
     keyGenerator?: (req: Request) => string;
     message?: string;
     /** Optional explicit store; defaults to getRateLimitStore() */
@@ -133,6 +136,7 @@ export function rateLimit(options: RateLimitOptions) {
     const {
         windowMs,
         max,
+        prefix = '',
         keyGenerator = (req) => req.ip || req.socket.remoteAddress || 'unknown',
         message = 'Too many requests, please try again later',
         store,
@@ -140,7 +144,7 @@ export function rateLimit(options: RateLimitOptions) {
 
     return async (req: Request, _res: Response, next: NextFunction) => {
         try {
-            const key = keyGenerator(req);
+            const key = `${prefix}${keyGenerator(req)}`;
             const activeStore = store ?? getRateLimitStore();
             const {count} = await activeStore.incr(key, windowMs);
 
@@ -162,5 +166,6 @@ export function rateLimit(options: RateLimitOptions) {
 export const loginRateLimit = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 10,
+    prefix: 'login:',
     message: 'Too many login attempts. Please try again in 15 minutes.',
 });

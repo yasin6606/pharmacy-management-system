@@ -9,11 +9,9 @@ import {Button} from '@/components/ui/Button';
 import {Spinner} from '@/components/ui/Spinner';
 import {Search, Plus, Minus, X, CreditCard, CheckCircle2} from 'lucide-react';
 import {useFranchise} from '@/hooks/useFranchise';
-import {useSalesTabs} from '@/context/SalesTabsContext';
+import {InsuranceProvider, PaymentMethod, isPosLocked, useSalesTabs} from '@/context/SalesTabsContext';
 import {formatIRR} from '@/lib/currency';
-
-type PaymentMethod = 'cash' | 'transfer' | 'pos' | 'credit';
-type InsuranceProvider = 'none' | 'tamin' | 'salamat' | 'mosalah' | 'other';
+import {ApiError, apiPost} from '@/lib/api';
 
 interface PatientBasketProps {
     tabId: number;
@@ -26,33 +24,24 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
     const c = useTranslations('common');
     const locale = useLocale() as 'fa' | 'en';
     const {user} = useAuth();
-    const {get, post} = useApi();
-    const {getBasket, updateBasket, clearBasket} = useSalesTabs();
+    const {get, post, handleError} = useApi();
+    const {getBasket, updateBasket, getPayment, updatePayment} = useSalesTabs();
 
     const basket = getBasket(tabId);
+    const payment = getPayment(tabId);
+    const {method, insuranceProvider, insuranceMemberId, posStatus, posReference, posAmount, busy} = payment;
+
+    // The terminal was told a fixed amount, so nothing that changes the total may move under it.
+    // A request in flight (starting a charge, saving the sale) needs the same protection.
+    const locked = busy || isPosLocked(payment);
 
     const [batches, setBatches] = useState<DrugBatch[]>([]);
     const [loading, setLoading] = useState(true);
     const [search, setSearch] = useState('');
-    const [submitting, setSubmitting] = useState(false);
+    const [confirmRelease, setConfirmRelease] = useState(false);
 
-    const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
-    const [customerName, setCustomerName] = useState('');
-    const [customerFamily, setCustomerFamily] = useState('');
-    const [customerPhone, setCustomerPhone] = useState('');
-
-    const [insuranceProvider, setInsuranceProvider] = useState<InsuranceProvider>('none');
-    const [insuranceMemberId, setInsuranceMemberId] = useState('');
-    const coveragePercent = 70;
-
-    // POS state machine: idle → pending → approved
-    const [posReference, setPosReference] = useState('');
-    const [posStatus, setPosStatus] = useState<'idle' | 'pending' | 'approved' | 'failed'>('idle');
-    const [posBusy, setPosBusy] = useState(false);
-    const [posMessage, setPosMessage] = useState('');
-
-    const franchiseAmount = useFranchise();
-    const branchFranchise = user?.currentBranch?.hasFranchise ?? false;
+    const pricing = useFranchise();
+    const {coveragePercent, franchiseFee} = pricing;
 
     useEffect(() => {
         if (!user?.currentBranchId) {
@@ -64,14 +53,12 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
             .finally(() => setLoading(false));
     }, [user?.currentBranchId, get]);
 
-    // Reset POS when leaving POS method or changing total
+    // A basket restored after a refresh may hold old prices or stock; use the ones just loaded
     useEffect(() => {
-        if (paymentMethod !== 'pos') {
-            setPosReference('');
-            setPosStatus('idle');
-            setPosMessage('');
-        }
-    }, [paymentMethod]);
+        if (locked || batches.length === 0) return;
+        const fresh = new Map(batches.map((b) => [b.id, b]));
+        updateBasket(tabId, (items) => items.map((i) => ({...i, batch: fresh.get(i.batch.id) ?? i.batch})));
+    }, [batches, locked, tabId, updateBasket]);
 
     const filteredBatches = useMemo(() => {
         if (!search.trim()) return batches;
@@ -84,97 +71,120 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
     }, [batches, search]);
 
     const addToBasket = (batch: DrugBatch) => {
-        const existing = basket.find((i) => i.batch.id === batch.id);
-        if (existing) {
-            const newQty = existing.quantity + 1;
-            if (newQty > batch.count) return;
-            updateBasket(
-                tabId,
-                basket.map((i) => (i.batch.id === batch.id ? {...i, quantity: newQty} : i))
-            );
-        } else {
-            updateBasket(tabId, [...basket, {batch, quantity: 1}]);
-        }
+        updateBasket(tabId, (items) => {
+            const existing = items.find((i) => i.batch.id === batch.id);
+            if (!existing) return [...items, {batch, quantity: 1}];
+            if (existing.quantity + 1 > batch.count) return items;
+            return items.map((i) => (i === existing ? {...i, quantity: i.quantity + 1} : i));
+        });
     };
 
     const updateQuantity = (batchId: string, delta: number) => {
-        const newBasket = basket
-            .map((i) => {
-                if (i.batch.id !== batchId) return i;
-                const newQty = i.quantity + delta;
-                if (newQty < 1 || newQty > i.batch.count) return i;
-                return {...i, quantity: newQty};
+        updateBasket(tabId, (items) =>
+            items.map((i) => {
+                const quantity = i.quantity + delta;
+                if (i.batch.id !== batchId || quantity < 1 || quantity > i.batch.count) return i;
+                return {...i, quantity};
             })
-            .filter((i) => i.quantity > 0);
-        updateBasket(tabId, newBasket);
+        );
     };
 
     const removeItem = (batchId: string) => {
-        updateBasket(
-            tabId,
-            basket.filter((i) => i.batch.id !== batchId)
-        );
+        updateBasket(tabId, (items) => items.filter((i) => i.batch.id !== batchId));
     };
 
-    const subtotal = basket.reduce((sum, i) => sum + (i.batch.sellingPrice ?? 0) * i.quantity, 0);
-    const franchiseFee = branchFranchise ? franchiseAmount : 0;
+    // Same rounding as the server: whole-rial unit price, then per-line coverage
+    const lineTotal = (batch: DrugBatch, quantity: number) =>
+        Math.round(Number(batch.sellingPrice ?? 0)) * quantity;
 
-    const insuranceCoverage = useMemo(() => {
-        if (insuranceProvider === 'none') return 0;
-        return basket.reduce((sum, i) => {
-            const eligible = Boolean(i.batch.drug?.insuranceEligible);
-            if (!eligible) return sum;
-            const line = (i.batch.sellingPrice ?? 0) * i.quantity;
-            return sum + Math.round((line * coveragePercent) / 100);
-        }, 0);
-    }, [basket, insuranceProvider, coveragePercent]);
-
+    const subtotal = basket.reduce((sum, i) => sum + lineTotal(i.batch, i.quantity), 0);
+    const insuranceCoverage =
+        insuranceProvider === 'none'
+            ? 0
+            : basket.reduce(
+                  (sum, i) =>
+                      i.batch.drug?.insuranceEligible
+                          ? sum + Math.round((lineTotal(i.batch, i.quantity) * coveragePercent) / 100)
+                          : sum,
+                  0
+              );
     const patientShare = subtotal - insuranceCoverage + franchiseFee;
 
-    const initiatePos = async () => {
-        if (patientShare <= 0 || basket.length === 0) return;
-        setPosBusy(true);
-        setPosMessage('');
-        const data = await post<{
-            referenceCode: string;
-            amount: number;
-            message?: string;
-        }>('/integrations/pos/initiate', {amount: Math.round(patientShare)});
-        setPosBusy(false);
-        if (data?.referenceCode) {
-            setPosReference(data.referenceCode);
-            setPosStatus('pending');
-            setPosMessage(data.message || 'Waiting for terminal approval…');
-        } else {
-            setPosStatus('failed');
-            setPosMessage('Could not start POS session');
-        }
+    const selectMethod = (next: PaymentMethod) => {
+        if (next === method) return;
+        updatePayment(tabId, {method: next, posStatus: 'idle', posReference: '', posAmount: 0, posError: ''});
     };
 
-    const confirmPos = async (approved: boolean) => {
-        if (!posReference) return;
-        setPosBusy(true);
-        const data = await post<{success: boolean; referenceCode: string; message?: string}>(
-            '/integrations/pos/confirm',
-            {referenceCode: posReference, approved}
+    const initiatePos = async () => {
+        if (busy || !pricing.ready || patientShare <= 0 || basket.length === 0) return;
+        updatePayment(tabId, {busy: true, posError: ''});
+        const data = await post<{referenceCode: string; amount: number}>('/integrations/pos/initiate', {
+            amount: patientShare,
+        });
+        updatePayment(
+            tabId,
+            data?.referenceCode
+                ? {
+                      busy: false,
+                      posStatus: 'pending',
+                      posReference: data.referenceCode,
+                      posAmount: Number(data.amount ?? patientShare),
+                  }
+                : {busy: false, posStatus: 'failed', posError: 'start'}
         );
-        setPosBusy(false);
-        if (approved && data?.success !== false) {
-            setPosStatus('approved');
-            setPosMessage(data?.message || 'Card payment approved');
-        } else {
-            setPosStatus('failed');
-            setPosMessage(data?.message || 'POS declined');
-            setPosReference('');
-        }
     };
+
+    const confirmPos = async () => {
+        if (busy || !posReference) return;
+        updatePayment(tabId, {busy: true, posError: ''});
+        const data = await post<{success: boolean}>('/integrations/pos/confirm', {
+            referenceCode: posReference,
+            approved: true,
+        });
+        // The card may have been charged even when we could not record it, so anything but a
+        // clear yes leaves the charge pending for the cashier to retry or cancel.
+        updatePayment(
+            tabId,
+            data?.success === true
+                ? {busy: false, posStatus: 'approved'}
+                : {busy: false, posError: 'confirm'}
+        );
+    };
+
+    /** Cancel a pending charge, or drop an approved one the cashier has refunded on the terminal. */
+    const releasePos = async () => {
+        if (busy || !posReference) return;
+        updatePayment(tabId, {busy: true, posError: ''});
+        let released = true;
+        try {
+            await apiPost('/integrations/pos/confirm', {referenceCode: posReference, approved: false});
+        } catch (error) {
+            // Not found means the server holds no such charge any more: nothing left to cancel
+            if (!(error instanceof ApiError && error.status === 404)) {
+                released = false;
+                handleError(error);
+            }
+        }
+        setConfirmRelease(false);
+        updatePayment(
+            tabId,
+            released
+                ? {busy: false, posStatus: 'failed', posReference: '', posAmount: 0, posError: 'declined'}
+                : {busy: false, posError: 'confirm'}
+        );
+    };
+
+    const canComplete =
+        !busy &&
+        pricing.ready &&
+        basket.length > 0 &&
+        !(insuranceProvider !== 'none' && !insuranceMemberId.trim()) &&
+        !(method === 'pos' && (posStatus !== 'approved' || posAmount !== patientShare));
 
     const handleCompleteSale = async () => {
-        if (basket.length === 0) return;
-        if (insuranceProvider !== 'none' && !insuranceMemberId.trim()) return;
-        if (paymentMethod === 'pos' && posStatus !== 'approved') return;
+        if (!canComplete) return;
 
-        setSubmitting(true);
+        updatePayment(tabId, {busy: true});
         const items = basket.map((i) => ({
             drugBatchId: i.batch.id,
             quantity: i.quantity,
@@ -182,32 +192,23 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
         }));
 
         const paymentPayload: Record<string, unknown> = {
-            method: paymentMethod,
+            method,
             insuranceProvider,
             insuranceMemberId: insuranceProvider !== 'none' ? insuranceMemberId.trim() : undefined,
         };
-        if (paymentMethod === 'credit') {
-            paymentPayload.customerName = customerName || undefined;
-            paymentPayload.customerFamily = customerFamily || undefined;
-            paymentPayload.customerPhone = customerPhone || undefined;
+        if (method === 'credit') {
+            paymentPayload.customerName = payment.customerName || undefined;
+            paymentPayload.customerFamily = payment.customerFamily || undefined;
+            paymentPayload.customerPhone = payment.customerPhone || undefined;
         }
-        if (paymentMethod === 'pos') {
+        if (method === 'pos') {
             paymentPayload.posReference = posReference;
         }
 
         const result = await post('/sales/batch', {items, payment: paymentPayload});
-        setSubmitting(false);
-        if (result) {
-            clearBasket(tabId);
-            onRemoveTab();
-        }
+        if (result) onRemoveTab();
+        else updatePayment(tabId, {busy: false});
     };
-
-    const canComplete =
-        !submitting &&
-        basket.length > 0 &&
-        !(insuranceProvider !== 'none' && !insuranceMemberId.trim()) &&
-        !(paymentMethod === 'pos' && posStatus !== 'approved');
 
     return (
         <div className="flex flex-col h-full">
@@ -233,23 +234,24 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
                                 <button
                                     key={batch.id}
                                     type="button"
-                                    className="w-full text-left px-3 py-2 border border-[var(--color-border)] rounded-xl hover:bg-[var(--color-muted)] transition-colors text-xs sm:text-sm flex justify-between items-start"
+                                    className="w-full text-left px-3 py-2 border border-[var(--color-border)] rounded-xl hover:bg-[var(--color-muted)] transition-colors disabled:opacity-60 disabled:cursor-not-allowed text-xs sm:text-sm flex justify-between items-start"
+                                    disabled={locked}
                                     onClick={() => addToBasket(batch)}
                                 >
                                     <div>
                                         <div className="font-medium">{batch.drug?.name}</div>
                                         <div className="text-muted-foreground">{batch.drug?.company}</div>
                                         {batch.drug?.insuranceEligible ? (
-                                            <span className="text-[10px] text-emerald-600">Insurance OK</span>
+                                            <span className="text-[10px] text-emerald-600">{t('insuranceOk')}</span>
                                         ) : (
-                                            <span className="text-[10px] text-muted-foreground">Cash only</span>
+                                            <span className="text-[10px] text-muted-foreground">{t('cashOnly')}</span>
                                         )}
                                     </div>
                                     <div className="text-right ml-3">
                                         <div className="font-semibold tabular-nums">
                                             {formatIRR(batch.sellingPrice, locale)}
                                         </div>
-                                        <div className="text-xs">Stock: {batch.count}</div>
+                                        <div className="text-xs">{t('stockLabel')}: {batch.count}</div>
                                     </div>
                                 </button>
                             ))}
@@ -281,6 +283,7 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
                                             variant="ghost"
                                             size="icon"
                                             className="h-5 w-5"
+                                            disabled={locked}
                                             onClick={() => updateQuantity(item.batch.id, -1)}
                                         >
                                             <Minus className="h-3 w-3" />
@@ -290,6 +293,7 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
                                             variant="ghost"
                                             size="icon"
                                             className="h-5 w-5"
+                                            disabled={locked}
                                             onClick={() => updateQuantity(item.batch.id, 1)}
                                         >
                                             <Plus className="h-3 w-3" />
@@ -298,6 +302,7 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
                                             variant="ghost"
                                             size="icon"
                                             className="h-5 w-5 text-red-500"
+                                            disabled={locked}
                                             onClick={() => removeItem(item.batch.id)}
                                         >
                                             <X className="h-3 w-3" />
@@ -313,95 +318,154 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
             <div className="border-t border-[var(--color-border)] p-4 space-y-3">
                 <h3 className="text-sm font-medium">{t('paymentMethod')}</h3>
                 <div className="flex flex-wrap gap-2">
-                    {(['cash', 'transfer', 'pos', 'credit'] as PaymentMethod[]).map((method) => (
+                    {(['cash', 'transfer', 'pos', 'credit'] as PaymentMethod[]).map((option) => (
                         <Button
-                            key={method}
-                            variant={paymentMethod === method ? 'default' : 'outline'}
+                            key={option}
+                            variant={method === option ? 'default' : 'outline'}
                             size="sm"
-                            onClick={() => setPaymentMethod(method)}
+                            disabled={locked}
+                            onClick={() => selectMethod(option)}
                         >
-                            {t(`payment.${method}`)}
+                            {t(`payment.${option}`)}
                         </Button>
                     ))}
                 </div>
 
-                {paymentMethod === 'credit' && (
+                {method === 'credit' && (
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-2">
                         <Input
                             label={t('customerName')}
-                            value={customerName}
-                            onChange={(e) => setCustomerName(e.target.value)}
+                            value={payment.customerName}
+                            disabled={busy}
+                            onChange={(e) => updatePayment(tabId, {customerName: e.target.value})}
                         />
                         <Input
                             label={t('customerFamily')}
-                            value={customerFamily}
-                            onChange={(e) => setCustomerFamily(e.target.value)}
+                            value={payment.customerFamily}
+                            disabled={busy}
+                            onChange={(e) => updatePayment(tabId, {customerFamily: e.target.value})}
                         />
                         <Input
                             label={t('customerPhone')}
-                            value={customerPhone}
-                            onChange={(e) => setCustomerPhone(e.target.value)}
+                            value={payment.customerPhone}
+                            disabled={busy}
+                            onChange={(e) => updatePayment(tabId, {customerPhone: e.target.value})}
                         />
                     </div>
                 )}
 
-                {paymentMethod === 'pos' && (
+                {method === 'pos' && (
                     <div className="rounded-xl border border-[var(--color-border)] p-3 space-y-2 bg-[var(--color-muted)]/30">
                         <div className="flex items-center gap-2 text-sm font-medium">
                             <CreditCard className="h-4 w-4" />
-                            Card terminal (POS)
+                            {t('posTerminal')}
                         </div>
                         <p className="text-xs text-muted-foreground">
-                            Charge patient share {formatIRR(patientShare, locale)} on the terminal, then confirm.
+                            {t('posChargePatientShare')}{' '}
+                            <strong className="tabular-nums">
+                                {formatIRR(isPosLocked(payment) ? posAmount : patientShare, locale)}
+                            </strong>
                         </p>
                         {posStatus === 'idle' && (
                             <Button
                                 type="button"
                                 variant="outline"
                                 size="sm"
-                                disabled={posBusy || patientShare <= 0 || basket.length === 0}
+                                disabled={busy || !pricing.ready || patientShare <= 0 || basket.length === 0}
                                 onClick={initiatePos}
                             >
-                                {posBusy ? c('loading') : t('initiatePos')}
+                                {busy ? c('loading') : t('initiatePos')}
                             </Button>
                         )}
                         {posStatus === 'pending' && (
                             <div className="space-y-2">
-                                <p className="text-xs font-mono">Ref: {posReference}</p>
-                                <p className="text-xs text-amber-600 dark:text-amber-400">{posMessage}</p>
+                                <p className="text-xs font-mono">{posReference}</p>
+                                <p className="text-xs text-amber-600 dark:text-amber-400">{t('posWaiting')}</p>
+                                {payment.posError === 'confirm' && (
+                                    <p className="text-xs text-red-500" role="alert">
+                                        {t('posConfirmFailed')}
+                                    </p>
+                                )}
                                 <div className="flex flex-wrap gap-2">
-                                    <Button
-                                        type="button"
-                                        size="sm"
-                                        disabled={posBusy}
-                                        onClick={() => confirmPos(true)}
-                                    >
+                                    <Button type="button" size="sm" disabled={busy} onClick={confirmPos}>
                                         <CheckCircle2 className="h-4 w-4" />
-                                        Terminal approved
+                                        {t('posTerminalApproved')}
                                     </Button>
                                     <Button
                                         type="button"
                                         size="sm"
                                         variant="outline"
-                                        disabled={posBusy}
-                                        onClick={() => confirmPos(false)}
+                                        disabled={busy}
+                                        onClick={releasePos}
                                     >
-                                        Cancel / decline
+                                        {t('posCancelDecline')}
                                     </Button>
                                 </div>
                             </div>
                         )}
                         {posStatus === 'approved' && (
-                            <p className="text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                {posMessage} · {posReference}
-                            </p>
+                            <div className="space-y-2">
+                                <p className="text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                                    <CheckCircle2 className="h-3.5 w-3.5" />
+                                    {t('posApproved')} · {posReference}
+                                </p>
+                                {pricing.ready && posAmount !== patientShare && (
+                                    <p className="text-xs text-red-500" role="alert">
+                                        {t('posAmountMismatch')}
+                                    </p>
+                                )}
+                                {confirmRelease ? (
+                                    <>
+                                        <p className="text-xs text-amber-600 dark:text-amber-400">
+                                            {t('posRefundWarning')}
+                                        </p>
+                                        <div className="flex flex-wrap gap-2">
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="danger"
+                                                disabled={busy}
+                                                onClick={releasePos}
+                                            >
+                                                {t('posRefunded')}
+                                            </Button>
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                disabled={busy}
+                                                onClick={() => setConfirmRelease(false)}
+                                            >
+                                                {c('back')}
+                                            </Button>
+                                        </div>
+                                    </>
+                                ) : (
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={busy}
+                                        onClick={() => setConfirmRelease(true)}
+                                    >
+                                        {t('posCancelApproved')}
+                                    </Button>
+                                )}
+                            </div>
                         )}
                         {posStatus === 'failed' && (
                             <div className="space-y-2">
-                                <p className="text-xs text-red-500">{posMessage}</p>
-                                <Button type="button" size="sm" variant="outline" onClick={initiatePos} disabled={posBusy}>
-                                    Retry POS
+                                <p className="text-xs text-red-500">
+                                    {payment.posError === 'start' ? t('posCouldNotStart') : t('posDeclined')}
+                                </p>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={initiatePos}
+                                    disabled={busy || !pricing.ready || patientShare <= 0 || basket.length === 0}
+                                >
+                                    {t('posRetry')}
                                 </Button>
                             </div>
                         )}
@@ -409,33 +473,27 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
                 )}
 
                 <div className="space-y-2">
-                    <h3 className="text-sm font-medium">Patient insurance</h3>
+                    <h3 className="text-sm font-medium">{t('patientInsurance')}</h3>
                     <div className="flex flex-wrap gap-2">
-                        {(
-                            [
-                                ['none', 'None'],
-                                ['tamin', 'Tamin'],
-                                ['salamat', 'Salamat'],
-                                ['mosalah', 'Mosalah'],
-                                ['other', 'Other'],
-                            ] as [InsuranceProvider, string][]
-                        ).map(([id, label]) => (
+                        {(['none', 'tamin', 'salamat', 'mosalah', 'other'] as InsuranceProvider[]).map((id) => (
                             <Button
                                 key={id}
                                 variant={insuranceProvider === id ? 'default' : 'outline'}
                                 size="sm"
-                                onClick={() => setInsuranceProvider(id)}
+                                disabled={locked}
+                                onClick={() => updatePayment(tabId, {insuranceProvider: id})}
                             >
-                                {label}
+                                {t(`insuranceProviders.${id}`)}
                             </Button>
                         ))}
                     </div>
                     {insuranceProvider !== 'none' && (
                         <Input
-                            label="Insurance member ID"
+                            label={t('insuranceMemberId')}
                             value={insuranceMemberId}
-                            onChange={(e) => setInsuranceMemberId(e.target.value)}
-                            placeholder="Booklet / electronic ID"
+                            disabled={busy}
+                            onChange={(e) => updatePayment(tabId, {insuranceMemberId: e.target.value})}
+                            placeholder={t('insuranceMemberIdPlaceholder')}
                         />
                     )}
                 </div>
@@ -446,26 +504,34 @@ export function PatientBasket({tabId, patientLabel, onRemoveTab}: PatientBasketP
                 </div>
                 {insuranceProvider !== 'none' && (
                     <div className="flex justify-between text-xs text-emerald-700 dark:text-emerald-400">
-                        <span>Insurance share (~{coveragePercent}%)</span>
+                        <span>{t('insuranceShare')} ({coveragePercent}%)</span>
                         <span className="tabular-nums">−{formatIRR(insuranceCoverage, locale)}</span>
                     </div>
                 )}
-                {branchFranchise && (
+                {franchiseFee > 0 && (
                     <div className="flex justify-between text-xs text-muted-foreground">
                         <span>{t('franchiseFee')}</span>
                         <span className="tabular-nums">{formatIRR(franchiseFee, locale)}</span>
                     </div>
                 )}
                 <div className="flex justify-between font-semibold text-sm">
-                    <span>Patient pays</span>
+                    <span>{t('patientPays')}</span>
                     <span className="tabular-nums">{formatIRR(patientShare, locale)}</span>
                 </div>
+                {pricing.failed && (
+                    <div className="flex items-center justify-between gap-2 text-xs text-red-500" role="alert">
+                        <span>{t('pricingUnavailable')}</span>
+                        <Button type="button" size="sm" variant="outline" onClick={pricing.reload}>
+                            {c('retry')}
+                        </Button>
+                    </div>
+                )}
                 <Button className="w-full mt-2" onClick={handleCompleteSale} disabled={!canComplete}>
-                    {submitting ? c('saving') : t('completeSale')}
+                    {busy && posStatus !== 'pending' ? c('saving') : t('completeSale')}
                 </Button>
-                {paymentMethod === 'pos' && posStatus !== 'approved' && basket.length > 0 && (
+                {method === 'pos' && posStatus !== 'approved' && basket.length > 0 && (
                     <p className="text-[11px] text-center text-muted-foreground">
-                        Complete the POS approval before finishing the sale.
+                        {t('posCompleteBeforeSale')}
                     </p>
                 )}
             </div>

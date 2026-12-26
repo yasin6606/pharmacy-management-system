@@ -137,7 +137,7 @@ export function Sidebar() {
             <Button
                 variant="outline"
                 size="icon"
-                className="fixed top-3 start-3 z-50 md:hidden glass-strong"
+                className="fixed top-3 start-3 z-[60] md:hidden glass-strong"
                 onClick={() => setMobileOpen(!mobileOpen)}
                 aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
                 aria-expanded={mobileOpen}
@@ -159,8 +159,8 @@ export function Sidebar() {
 
             <aside
                 className={cn(
-                    'fixed top-0 start-0 z-50 h-screen w-64 max-w-[85vw] glass-strong border-e border-[var(--color-border)] flex-col transition-transform duration-300 ease-in-out md:hidden',
-                    mobileOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'
+                    'fixed top-0 start-0 z-50 h-screen w-64 max-w-[85vw] glass-strong border-e border-[var(--color-border)] flex flex-col pt-14 transition-transform duration-300 ease-in-out md:hidden',
+                    mobileOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full rtl:translate-x-full'
                 )}
                 aria-hidden={!mobileOpen}
             >

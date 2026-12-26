@@ -3,7 +3,8 @@ import {useEffect, useState} from 'react';
 import {useTranslations, useLocale} from 'next-intl';
 import {useAuth} from '@/context/AuthContext';
 import {useRole} from '@/hooks/useRole';
-import {DrugBatch, Drug, Branch, PaginatedResponse} from '@/types';
+import {DrugBatch, Drug, Branch} from '@/types';
+import {fetchAllPages} from '@/lib/fetchAllPages';
 import {Button} from '@/components/ui/Button';
 import {Card, CardContent, CardHeader, CardTitle} from '@/components/ui/Card';
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/Table';
@@ -22,6 +23,7 @@ import {formatIRR} from '@/lib/currency';
 export default function BatchesPage() {
     const t = useTranslations('inventory');
     const commonT = useTranslations('common');
+    const salesT = useTranslations('sales');
     const locale = useLocale() as 'fa' | 'en';
     const {user} = useAuth();
     const {canAdjustStock} = useRole();
@@ -41,16 +43,13 @@ export default function BatchesPage() {
         try {
             const [batchesRes, drugsRes, branchesRes] = await Promise.all([
                 get<DrugBatch[]>(`/inventory/branches/${user?.currentBranchId}/inventory`),
-                get<PaginatedResponse<Drug> | Drug[]>('/inventory/drugs', {params: {limit: 200}}),
-                get<PaginatedResponse<Branch> | Branch[]>('/branches', {params: {limit: 100}}),
+                // Only the add / transfer dialogs need these
+                canAdjustStock ? fetchAllPages<Drug>(get, '/inventory/drugs') : undefined,
+                canAdjustStock ? fetchAllPages<Branch>(get, '/branches') : undefined,
             ]);
             if (batchesRes) setBatches(batchesRes);
-            if (drugsRes) {
-                setDrugs(Array.isArray(drugsRes) ? drugsRes : drugsRes.items || []);
-            }
-            if (branchesRes) {
-                setBranches(Array.isArray(branchesRes) ? branchesRes : branchesRes.items || []);
-            }
+            if (drugsRes) setDrugs(drugsRes);
+            if (branchesRes) setBranches(branchesRes);
         } catch (error) {
             console.error(error);
         } finally {
@@ -60,15 +59,12 @@ export default function BatchesPage() {
 
     useEffect(() => {
         if (user?.currentBranchId) fetchData();
+        else setLoading(false);
     }, [user]);
 
     const handleUpdatePrice = async (drugId: string) => {
-        try {
-            await post(`/integrations/titak/update-price/${drugId}`, {});
-            fetchData();
-        } catch {
-            alert(commonT('error'));
-        }
+        const result = await post(`/integrations/titak/update-price/${drugId}`, {});
+        if (result !== undefined) fetchData();
     };
 
     if (loading) {
@@ -76,6 +72,14 @@ export default function BatchesPage() {
             <div className="flex justify-center py-8">
                 <Spinner size="lg" />
             </div>
+        );
+    }
+
+    if (!user?.currentBranchId) {
+        return (
+            <Card className="p-6 text-center">
+                <p className="text-muted-foreground">{salesT('noBranchAssigned')}</p>
+            </Card>
         );
     }
 
@@ -139,14 +143,16 @@ export default function BatchesPage() {
                                             </TableCell>
                                             <TableCell>
                                                 <div className="flex gap-1">
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="icon"
-                                                        onClick={() => handleUpdatePrice(batch.drugId)}
-                                                        title={t('updatePrice')}
-                                                    >
-                                                        <RefreshCw className="h-4 w-4" />
-                                                    </Button>
+                                                    {canAdjustStock && (
+                                                        <Button
+                                                            variant="ghost"
+                                                            size="icon"
+                                                            onClick={() => handleUpdatePrice(batch.drugId)}
+                                                            title={t('updatePrice')}
+                                                        >
+                                                            <RefreshCw className="h-4 w-4" />
+                                                        </Button>
+                                                    )}
                                                     {canAdjustStock && (
                                                         <Button
                                                             variant="ghost"
@@ -205,6 +211,12 @@ export default function BatchesPage() {
     );
 }
 
+/** A blank price means "not set", not zero */
+const optionalPrice = z.preprocess(
+    (value) => (value === '' || value === null ? undefined : value),
+    z.coerce.number().positive().optional()
+);
+
 const addBatchSchema = z.object({
     drugId: z.string().uuid(),
     branchId: z.string().uuid(),
@@ -212,8 +224,8 @@ const addBatchSchema = z.object({
     count: z.coerce.number().int().min(0),
     isOffer: z.boolean().default(false),
     exchangedQuantity: z.coerce.number().int().default(0),
-    purchasePrice: z.coerce.number().positive().optional(),
-    sellingPrice: z.coerce.number().positive().optional(),
+    purchasePrice: optionalPrice,
+    sellingPrice: optionalPrice,
 });
 
 function AddBatchModal({open, onClose, drugs, branches, currentBranchId, onSuccess}: any) {
@@ -234,10 +246,8 @@ function AddBatchModal({open, onClose, drugs, branches, currentBranchId, onSucce
     const onSubmit = async (data: any) => {
         setSubmitting(true);
         try {
-            await post('/inventory/batches', data);
-            onSuccess();
-        } catch {
-            alert(commonT('error'));
+            const result = await post('/inventory/batches', data);
+            if (result !== undefined) onSuccess();
         } finally {
             setSubmitting(false);
         }
@@ -318,10 +328,8 @@ function TransferModal({open, onClose, batch, branches, onSuccess}: any) {
     const onSubmit = async (data: any) => {
         setSubmitting(true);
         try {
-            await post('/inventory/transfer', {batchId: batch.id, ...data});
-            onSuccess();
-        } catch {
-            alert(commonT('error'));
+            const result = await post('/inventory/transfer', {batchId: batch.id, ...data});
+            if (result !== undefined) onSuccess();
         } finally {
             setSubmitting(false);
         }

@@ -36,7 +36,8 @@
     "refresh": "بروزرسانی",
     "lookup": "جستجو",
     "open": "باز",
-    "closed": "بسته"
+    "closed": "بسته",
+    "serverUnreachable": "ارتباط با سرور برقرار نشد. شما همچنان وارد حساب خود هستید."
   },
   "auth": {
     "login": "ورود",
@@ -48,7 +49,9 @@
     "forgotPassword": "رمز عبور را فراموش کرده‌اید؟",
     "setup": "راه‌اندازی اولیه",
     "createManager": "ایجاد حساب مدیر",
-    "fullName": "نام کامل"
+    "fullName": "نام کامل",
+    "passwordRequired": "رمز عبور الزامی است",
+    "setupDescription": "اولین حساب مدیر را ایجاد کنید"
   },
   "navigation": {
     "credits": "فروش‌های بدهی",
@@ -207,7 +210,14 @@
       "salamat": "سلامت",
       "mosalah": "نیروهای مسلح",
       "other": "سایر"
-    }
+    },
+    "patientNumber": "بیمار {number}",
+    "posConfirmFailed": "تأیید پرداخت انجام نشد. کارتخوان را بررسی کنید و دوباره تلاش کنید.",
+    "posCancelApproved": "لغو پرداخت کارتی",
+    "posRefundWarning": "مبلغ از کارت کسر شده است. ابتدا آن را از طریق کارتخوان برگردانید.",
+    "posRefunded": "برگردانده شد، سبد را باز کن",
+    "posAmountMismatch": "جمع کل با مبلغ کسرشده یکسان نیست. مبلغ را به کارت برگردانید و دوباره دریافت کنید.",
+    "pricingUnavailable": "تنظیمات کارمزد و بیمه بارگذاری نشد."
   },
   "credits": {
     "title": "فروش‌های بدهی",
@@ -256,7 +266,7 @@
     "email": "ایمیل",
     "invalidEmail": "ایمیل نامعتبر است",
     "password": "رمز عبور",
-    "passwordMinLength": "رمز عبور باید حداقل ۶ کاراکتر باشد",
+    "passwordMinLength": "رمز عبور باید حداقل ۸ کاراکتر و شامل حرف انگلیسی و عدد باشد",
     "newPasswordOptional": "رمز عبور جدید (برای عدم تغییر خالی بگذارید)",
     "role": "نقش",
     "roles": {
@@ -346,7 +356,8 @@
     "orderApprox": "سفارش حدود",
     "noSuggestions": "پیشنهادی نیست",
     "auditLog": "گزارش حسابرسی (اخیر)",
-    "backupInfo": "اطلاعات پشتیبان"
+    "backupInfo": "اطلاعات پشتیبان",
+    "invalidAmount": "مبلغ را به ریال و به صورت عدد صحیح وارد کنید"
   },
   "roles": {
     "junior": "کارمند عادی",
@@ -398,6 +409,7 @@
       "insurance_salamat_api_key": "کلید API سلامت",
       "insurance_mosalah_api_key": "کلید API نیروهای مسلح",
       "insurance_default_coverage_percent": "درصد پوشش پیش‌فرض بیمه (۰–۱۰۰)"
-    }
+    },
+    "passwordMismatch": "رمزهای عبور یکسان نیستند"
   }
 }

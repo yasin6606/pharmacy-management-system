@@ -1,5 +1,6 @@
 import axios from 'axios';
 import {clientLog} from '@/lib/logger';
+import {clearStoredSalesTabs} from '@/lib/salesTabsStorage';
 
 let API_URL = '';
 
@@ -113,6 +114,7 @@ api.interceptors.response.use(
             if (!isRedirecting) {
                 isRedirecting = true;
                 sessionStorage.removeItem('token');
+                clearStoredSalesTabs();
                 clientLog.warn('Session expired – redirecting to login');
                 redirectToLogin();
             }

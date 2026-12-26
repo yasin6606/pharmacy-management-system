@@ -8,6 +8,7 @@
  * without needing a live PostgreSQL instance.
  */
 import {SalesService} from '../src/modules/sales/sales.service';
+import {dayBounds} from '../src/modules/sales/dayBounds';
 import {AppError} from '../src/core/errors/AppError';
 import {AppDataSource} from '../src/core/config/database';
 
@@ -170,5 +171,67 @@ describe('SalesService.recordBatchSale', () => {
         );
         // sale row + stock movement (+ optional controlled-drug log)
         expect(insert.mock.calls.length).toBeGreaterThanOrEqual(2);
+    });
+
+    it('locks batches in id order and checks stock across repeated lines', async () => {
+        const batch = (id: string, count: number) => ({
+            id,
+            count,
+            branchId: 'branch-1',
+            drugId: 'd',
+            sellingPrice: 100,
+            isOffer: false,
+        });
+        const findOne = jest
+            .fn()
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce({hasFranchise: false})
+            .mockResolvedValueOnce(batch('a', 5))
+            .mockResolvedValueOnce(batch('b', 3))
+            .mockResolvedValue({id: 'd'});
+        (AppDataSource.transaction as jest.Mock).mockImplementation(async (cb) =>
+            cb({
+                findOne,
+                decrement: jest.fn(),
+                insert: jest.fn().mockResolvedValue({identifiers: [{id: 's'}]}),
+            })
+        );
+
+        await expect(
+            service.recordBatchSale(
+                [
+                    {drugBatchId: 'b', quantity: 2},
+                    {drugBatchId: 'a', quantity: 1},
+                    {drugBatchId: 'b', quantity: 2},
+                ],
+                'emp-1',
+                'branch-1'
+            )
+        ).rejects.toMatchObject({message: expect.stringContaining('Insufficient stock')});
+        expect(findOne.mock.calls[2][1].where).toEqual({id: 'a'});
+        expect(findOne.mock.calls[3][1].where).toEqual({id: 'b'});
+    });
+
+    it.each([
+        [{quantity: 1}, {method: 'cash'}],
+        [{drugBatchId: 'b1', quantity: 1.5}, {method: 'cash'}],
+        [{drugBatchId: 'b1', quantity: 1}, {method: 'barter'}],
+        [
+            {drugBatchId: 'b1', quantity: 1},
+            {method: 'cash', insuranceProvider: 'bogus', insuranceMemberId: '1'},
+        ],
+    ])('rejects invalid input %j %j', async (item, payment) => {
+        await expect(
+            service.recordBatchSale([item as any], 'emp-1', 'branch-1', payment as any)
+        ).rejects.toMatchObject({statusCode: 400});
+        expect(AppDataSource.transaction).not.toHaveBeenCalled();
+    });
+});
+
+describe('dayBounds', () => {
+    it('covers the whole end day', () => {
+        const {from, to} = dayBounds('2026-12-26', '2026-12-26');
+        expect(from).toEqual(new Date(2026, 11, 26, 0, 0, 0, 0));
+        expect(to).toEqual(new Date(2026, 11, 26, 23, 59, 59, 999));
     });
 });

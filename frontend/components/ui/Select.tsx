@@ -35,9 +35,11 @@ const Select = forwardRef<HTMLSelectElement, SelectProps>(
                     aria-describedby={error ? `${selectId}-error` : undefined}
                     {...props}
                 >
-                    <option value="" disabled hidden>
-                        {props.placeholder || 'Select...'}
-                    </option>
+                    {!options.some((opt) => opt.value === '') && (
+                        <option value="" disabled hidden>
+                            {props.placeholder || 'Select...'}
+                        </option>
+                    )}
                     {options.map((opt) => (
                         <option key={opt.value} value={opt.value}>
                             {opt.label}

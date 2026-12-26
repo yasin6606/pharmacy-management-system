@@ -1,10 +1,11 @@
 'use client';
 import {useEffect, useState} from 'react';
-import {useTranslations} from 'next-intl';
+import {useLocale, useTranslations} from 'next-intl';
 import {useParams} from 'next/navigation';
 import {useRouter} from '@/navigation';
 import {useRole} from '@/hooks/useRole';
 import {Drug, DrugBatch} from '@/types';
+import {formatIRR} from '@/lib/currency';
 import {Button} from '@/components/ui/Button';
 import {Card, CardContent, CardHeader, CardTitle} from '@/components/ui/Card';
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from '@/components/ui/Table';
@@ -21,6 +22,7 @@ export default function DrugDetailPage() {
     const commonT = useTranslations('common');
     const msgT = useTranslations('messages');
 
+    const locale = useLocale() as 'fa' | 'en';
     const router = useRouter();
     const params = useParams();
     const {canAdjustStock} = useRole();
@@ -196,7 +198,11 @@ export default function DrugDetailPage() {
                                                     className={batch.count < 10 ? 'text-red-600 font-medium' : ''}>
                                                     {batch.count}
                                                 </TableCell>
-                                                <TableCell>${batch.sellingPrice}</TableCell>
+                                                <TableCell className="tabular-nums">
+                                                    {batch.sellingPrice == null
+                                                        ? '—'
+                                                        : formatIRR(batch.sellingPrice, locale)}
+                                                </TableCell>
                                                 <TableCell>
                                                     <Badge variant={batch.isOffer ? 'success' : 'default'}>
                                                         {batch.isOffer ? inventoryT('yes') : inventoryT('no')}

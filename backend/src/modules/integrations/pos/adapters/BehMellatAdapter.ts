@@ -1,3 +1,4 @@
+import {randomBytes} from 'crypto';
 import {
     PosAdapter,
     PosTransactionRequest,
@@ -24,7 +25,7 @@ export class BehMellatAdapter implements PosAdapter {
         }
 
         const terminalId = (req.terminalId || 'T1').trim();
-        const referenceCode = `BM-${terminalId}-${Date.now()}`;
+        const referenceCode = `BM-${terminalId}-${Date.now()}-${randomBytes(4).toString('hex')}`;
 
         return {
             success: true,

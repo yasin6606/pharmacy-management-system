@@ -1,6 +1,7 @@
 import {AppDataSource} from '../../core/config/database';
 import {Settings} from './entities/Settings';
 import {IntegrationSetting} from './entities/IntegrationSetting';
+import {Branch} from '../branches/entities/Branch';
 import {AppError} from '../../core/errors/AppError';
 
 /** Known integration keys (documented for operators). */
@@ -26,6 +27,13 @@ function maskSecret(value: string): string {
     return `${'*'.repeat(Math.min(12, value.length - 4))}${value.slice(-4)}`;
 }
 
+/** Parse 0–100; null when blank or out of range (Number('') would be 0). */
+function parsePercent(raw: string): number | null {
+    if (raw.trim() === '') return null;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 && n <= 100 ? n : null;
+}
+
 export class SettingsService {
     private repo = AppDataSource.getRepository(Settings);
     private integrationRepo = AppDataSource.getRepository(IntegrationSetting);
@@ -33,6 +41,13 @@ export class SettingsService {
     async getFranchiseAmount(): Promise<number> {
         const setting = await this.repo.findOneBy({key: 'franchise_amount'});
         return setting ? Number(setting.value) : 0;
+    }
+
+    /** Whether the franchise fee applies at this branch. */
+    async branchHasFranchise(branchId?: string | null): Promise<boolean> {
+        if (!branchId) return false;
+        const branch = await AppDataSource.getRepository(Branch).findOneBy({id: branchId});
+        return branch?.hasFranchise ?? false;
     }
 
     async setFranchiseAmount(amount: number) {
@@ -80,24 +95,44 @@ export class SettingsService {
     }
 
     async upsertIntegrations(entries: {key: string; value: string}[]) {
-        const allowed = new Set(Object.values(INTEGRATION_KEYS));
+        const allowed = new Set<string>(Object.values(INTEGRATION_KEYS));
+
+        // Check everything first so that a bad entry never leaves a partial save
+        const updates = new Map<string, string>();
         for (const entry of entries) {
-            if (!allowed.has(entry.key as any)) {
-                throw new AppError(`Unknown integration key: ${entry.key}`, 400);
+            if (!entry || !allowed.has(entry.key)) {
+                throw new AppError(`Unknown integration key: ${entry?.key}`, 400);
             }
-            // Empty string means "leave unchanged" for secrets so UI can save other fields
-            if (SECRET_KEYS.has(entry.key) && entry.value === '') {
+            if (typeof entry.value !== 'string') {
+                throw new AppError(`Value for ${entry.key} must be a string`, 400);
+            }
+            const value = entry.value.trim();
+            if (
+                entry.key === INTEGRATION_KEYS.INSURANCE_DEFAULT_COVERAGE_PERCENT &&
+                value !== '' &&
+                parsePercent(value) === null
+            ) {
+                throw new AppError('Insurance coverage must be a number from 0 to 100', 400);
+            }
+            updates.set(entry.key, value);
+        }
+
+        const current = new Map((await this.integrationRepo.find()).map((r) => [r.key, r.value]));
+        const rows: IntegrationSetting[] = [];
+        for (const [key, value] of updates) {
+            // A blank or still-masked secret means "leave unchanged" so the UI can save other fields
+            if (SECRET_KEYS.has(key) && (value === '' || value === maskSecret(current.get(key) ?? ''))) {
                 continue;
             }
-            await this.setIntegration(entry.key, entry.value.trim());
+            rows.push(this.integrationRepo.create({key, value}));
         }
+        if (rows.length) await this.integrationRepo.save(rows);
+
         return this.listIntegrationsMasked();
     }
 
     async getDefaultInsuranceCoveragePercent(): Promise<number> {
         const raw = await this.getIntegration(INTEGRATION_KEYS.INSURANCE_DEFAULT_COVERAGE_PERCENT);
-        const n = Number(raw);
-        if (Number.isFinite(n) && n >= 0 && n <= 100) return n;
-        return 70; // typical default patient co-pay inverted: insurer covers 70%
+        return parsePercent(raw) ?? 70; // typical default patient co-pay inverted: insurer covers 70%
     }
 }

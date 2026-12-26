@@ -12,6 +12,26 @@ function requestId(req: Request): string {
     return (req as any)?.id || '-';
 }
 
+/** Map a Postgres SQLSTATE to the HTTP error it means for the client. */
+function databaseErrorResponse(sqlState: unknown): {status: number; code: string; message: string} {
+    const state = typeof sqlState === 'string' ? sqlState : '';
+    if (state === '23505') {
+        return {status: 409, code: 'CONFLICT', message: 'A record with these values already exists'};
+    }
+    if (state === '23503') {
+        return {
+            status: 409,
+            code: 'CONFLICT',
+            message: 'The record is in use, or refers to a record that does not exist',
+        };
+    }
+    // Class 22 = bad data (invalid uuid, number out of range); 23502/23514 = missing or disallowed value
+    if (state.startsWith('22') || state === '23502' || state === '23514') {
+        return {status: 400, code: 'DATABASE_ERROR', message: 'Invalid value in request'};
+    }
+    return {status: 500, code: 'DATABASE_ERROR', message: 'Database operation failed'};
+}
+
 export const errorHandler = (
     err: Error | AppError,
     req: Request,
@@ -66,11 +86,11 @@ export const errorHandler = (
             message: err.message,
             stack: env.NODE_ENV === 'development' ? err.stack : undefined,
         });
-        return res.status(400).json({
+        const mapped = databaseErrorResponse((err as {code?: unknown}).code);
+        return res.status(mapped.status).json({
             success: false,
-            code: 'DATABASE_ERROR',
-            message:
-                env.NODE_ENV === 'development' ? err.message : 'Database operation failed',
+            code: mapped.code,
+            message: env.NODE_ENV === 'development' ? err.message : mapped.message,
             requestId: rid,
         });
     }
@@ -93,6 +113,18 @@ export const errorHandler = (
             success: false,
             code: 'BAD_REQUEST',
             message: 'Malformed JSON body',
+            requestId: rid,
+        });
+    }
+
+    // ---- Client errors raised by Express / body-parser (too large, bad charset, bad URL) ----
+    const httpStatus = (err as {status?: unknown}).status;
+    if (typeof httpStatus === 'number' && httpStatus >= 400 && httpStatus < 500) {
+        logger.warn('Request rejected', {requestId: rid, path, statusCode: httpStatus, message: err.message});
+        return res.status(httpStatus).json({
+            success: false,
+            code: httpStatus === 413 ? 'PAYLOAD_TOO_LARGE' : 'BAD_REQUEST',
+            message: err.message,
             requestId: rid,
         });
     }

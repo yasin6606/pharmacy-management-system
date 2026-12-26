@@ -23,6 +23,7 @@ const setupSchema = z.object({
 const setupRateLimit = rateLimit({
     windowMs: 60 * 60 * 1000,
     max: 5,
+    prefix: 'setup:',
     message: 'Too many setup attempts. Try again later.',
 });
 

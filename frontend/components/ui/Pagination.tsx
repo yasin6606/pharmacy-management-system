@@ -22,7 +22,7 @@ export function Pagination({page, totalPages, onPageChange}: Props) {
                 onClick={() => onPageChange(page - 1)}
                 disabled={page <= 1}
             >
-                <ChevronLeft className="h-4 w-4"/>
+                <ChevronLeft className="h-4 w-4 rtl:rotate-180"/>
                 {t('previous')}
             </Button>
             <span className="text-xs sm:text-sm text-muted-foreground">
@@ -35,7 +35,7 @@ export function Pagination({page, totalPages, onPageChange}: Props) {
                 disabled={page >= totalPages}
             >
                 {t('next')}
-                <ChevronRight className="h-4 w-4"/>
+                <ChevronRight className="h-4 w-4 rtl:rotate-180"/>
             </Button>
         </div>
     );

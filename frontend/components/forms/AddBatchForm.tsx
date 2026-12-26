@@ -8,7 +8,8 @@ import {Input} from '@/components/ui/Input';
 import {Button} from '@/components/ui/Button';
 import {Select} from '@/components/ui/Select';
 import {useApi} from "@/hooks/useAPI";
-import {Branch, PaginatedResponse} from '@/types';
+import {Branch} from '@/types';
+import {fetchAllPages} from '@/lib/fetchAllPages';
 import {Spinner} from '@/components/ui/Spinner';
 
 const addBatchSchema = z.object({
@@ -20,6 +21,10 @@ const addBatchSchema = z.object({
     purchasePrice: z.number().positive().optional().nullable(),
     sellingPrice: z.number().positive().optional().nullable(),
 });
+
+/** A blank price means "not set", not NaN */
+const optionalNumber = (value: unknown) =>
+    value === '' || value === null || value === undefined ? undefined : Number(value);
 
 type AddBatchFormData = z.infer<typeof addBatchSchema>;
 
@@ -33,10 +38,8 @@ export function AddBatchForm({drugId, onSuccess, onCancel}: AddBatchFormProps) {
     const t = useTranslations('inventory');
     const commonT = useTranslations('common');
     const [submitting, setSubmitting] = useState(false);
-    const [error, setError] = useState<string | null>(null);
     const [branches, setBranches] = useState<Branch[]>([]);
     const [loadingBranches, setLoadingBranches] = useState(true);
-    const limit = 1000;
 
     const {get, post} = useApi();
 
@@ -59,23 +62,13 @@ export function AddBatchForm({drugId, onSuccess, onCancel}: AddBatchFormProps) {
     });
 
     useEffect(() => {
-        const fetchBranches = async (currentPage: number=1) => {
-            try {
-                const params = {page: currentPage, limit};
-                const data = await get<PaginatedResponse<Branch>>('/branches', {params});
-                if (data) setBranches(data.items);
-            } catch {
-                setError(commonT('error'));
-            } finally {
-                setLoadingBranches(false);
-            }
-        };
-        fetchBranches();
-    }, [commonT]);
+        fetchAllPages<Branch>(get, '/branches')
+            .then((items) => items && setBranches(items))
+            .finally(() => setLoadingBranches(false));
+    }, [get]);
 
     const onSubmit = async (data: AddBatchFormData) => {
         setSubmitting(true);
-        setError(null);
         try {
             // Ensure all numbers are sent as numbers (string → number conversion done by react-hook-form via valueAsNumber)
             const payload = {
@@ -86,11 +79,10 @@ export function AddBatchForm({drugId, onSuccess, onCancel}: AddBatchFormProps) {
                 purchasePrice: data.purchasePrice ? Number(data.purchasePrice) : undefined,
                 sellingPrice: data.sellingPrice ? Number(data.sellingPrice) : undefined,
             };
-            await post('/inventory/batches', payload);
+            // On failure useApi has shown the reason; keep the form open with its values
+            if ((await post('/inventory/batches', payload)) === undefined) return;
             reset();
             onSuccess();
-        } catch (err: any) {
-            setError(err.response?.data?.message || commonT('error'));
         } finally {
             setSubmitting(false);
         }
@@ -108,12 +100,6 @@ export function AddBatchForm({drugId, onSuccess, onCancel}: AddBatchFormProps) {
 
     return (
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-            {error && (
-                <div className="bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 p-3 rounded-md text-sm">
-                    {error}
-                </div>
-            )}
-
             <Select
                 label={t('branch')}
                 options={branchOptions}
@@ -141,7 +127,7 @@ export function AddBatchForm({drugId, onSuccess, onCancel}: AddBatchFormProps) {
                 type="number"
                 step="0.01"
                 min={0}
-                {...register('purchasePrice', {valueAsNumber: true})}
+                {...register('purchasePrice', {setValueAs: optionalNumber})}
                 error={errors.purchasePrice?.message}
             />
 
@@ -150,7 +136,7 @@ export function AddBatchForm({drugId, onSuccess, onCancel}: AddBatchFormProps) {
                 type="number"
                 step="0.01"
                 min={0}
-                {...register('sellingPrice', {valueAsNumber: true})}
+                {...register('sellingPrice', {setValueAs: optionalNumber})}
                 error={errors.sellingPrice?.message}
             />
 

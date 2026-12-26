@@ -2,17 +2,19 @@ import { z } from 'zod';
 
 export const createBranchSchema = z.object({
   body: z.object({
-    name: z.string().min(1, 'Branch name is required'),
-    address: z.string().optional(),
+    name: z.string().trim().min(1, 'Branch name is required'),
+    address: z.string().nullable().optional(),
     isWarehouse: z.boolean().default(false),
+    hasFranchise: z.boolean().optional(),
   }),
 });
 
 export const updateBranchSchema = z.object({
   body: z.object({
-    name: z.string().min(1).optional(),
-    address: z.string().optional(),
+    name: z.string().trim().min(1, 'Branch name is required').optional(),
+    address: z.string().nullable().optional(),
     isWarehouse: z.boolean().optional(),
+    hasFranchise: z.boolean().optional(),
   }),
   params: z.object({
     id: z.string().uuid('Invalid branch ID'),

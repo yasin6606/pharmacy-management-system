@@ -57,7 +57,8 @@ export const authMiddleware = async (req: Request, res: Response, next: NextFunc
             sessionId: payload.sessionId,
         };
         next();
-    } catch {
-        next(new AppError('Invalid or expired token', 401));
+    } catch (err) {
+        // Token problems are handled above; anything here (e.g. DB down) is not the client's fault
+        next(err);
     }
 };

@@ -7,7 +7,7 @@
 # • Redis enables shared login rate-limits across backend replicas.
 # • Postgres 16-alpine (supported) instead of EOL 13.
 # • Healthchecks + depends_on for ordered startup.
-# • TYPEORM_SYNCHRONIZE defaults to false in containers (use migrations).
+# • TYPEORM_SYNCHRONIZE defaults to false; the backend applies migrations at startup.
 #
 # Quick start:
 #   cp .env.example .env && nano .env
@@ -78,7 +78,10 @@ services:
     environment:
       NODE_ENV: production
       PORT: "3001"
-      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-pharmacy_db}
+      # Credentials stay out of the URL so that / # % in a password need no encoding
+      DATABASE_URL: postgresql://postgres:5432/${POSTGRES_DB:-pharmacy_db}
+      DATABASE_USERNAME: ${POSTGRES_USER:-postgres}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-8h}
       TITAK_API_KEY: ${TITAK_API_KEY:-}

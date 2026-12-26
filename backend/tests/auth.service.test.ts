@@ -6,6 +6,7 @@ import {AppError} from '../src/core/errors/AppError';
 jest.mock('../src/core/config/database', () => ({
     AppDataSource: {
         getRepository: jest.fn(),
+        transaction: jest.fn(),
     },
 }));
 
@@ -91,5 +92,22 @@ describe('AuthService', () => {
         service = new AuthService();
 
         await expect(service.getProfile('missing')).rejects.toMatchObject({statusCode: 404});
+    });
+
+    it('changePassword answers 400 for a wrong current password', async () => {
+        employeeRepo.findOne.mockResolvedValue({id: 'e1', passwordHash: await bcrypt.hash('secret12', 4)});
+        await expect(service.changePassword('e1', 's1', 'wrong', 'newpass12')).rejects.toMatchObject({
+            statusCode: 400,
+        });
+        expect(AppDataSource.transaction).not.toHaveBeenCalled();
+    });
+
+    it('changePassword stores the new hash', async () => {
+        employeeRepo.findOne.mockResolvedValue({id: 'e1', passwordHash: await bcrypt.hash('secret12', 4)});
+        const manager = {update: jest.fn()};
+        (AppDataSource.transaction as jest.Mock).mockImplementation((fn) => fn(manager));
+        await service.changePassword('e1', 's1', 'secret12', 'newpass12');
+        const {passwordHash} = manager.update.mock.calls[0][2];
+        expect(await bcrypt.compare('newpass12', passwordHash)).toBe(true);
     });
 });

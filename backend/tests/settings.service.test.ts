@@ -14,6 +14,7 @@ describe('SettingsService', () => {
             findOneBy: jest.fn(),
             create: jest.fn((d) => d),
             save: jest.fn(async (d) => d),
+            find: jest.fn(async () => []),
         };
         (AppDataSource.getRepository as jest.Mock).mockReturnValue(repo);
         service = new SettingsService();
@@ -42,5 +43,33 @@ describe('SettingsService', () => {
         await service.setFranchiseAmount(300);
         expect(existing.value).toBe(300);
         expect(repo.save).toHaveBeenCalledWith(existing);
+    });
+
+    it.each([
+        [null, 70],
+        ['', 70],
+        ['0', 0],
+        ['50', 50],
+        ['150', 70],
+    ])('coverage setting %p gives %i percent', async (value, expected) => {
+        repo.findOneBy.mockResolvedValue(value === null ? null : {value});
+        expect(await service.getDefaultInsuranceCoveragePercent()).toBe(expected);
+    });
+
+    it('upsertIntegrations saves nothing when any entry is invalid', async () => {
+        await expect(
+            service.upsertIntegrations([
+                {key: 'titak_base_url', value: 'https://x'},
+                {key: 'nope', value: 'y'},
+            ])
+        ).rejects.toMatchObject({statusCode: 400});
+        expect(repo.save).not.toHaveBeenCalled();
+    });
+
+    it('upsertIntegrations leaves a secret unchanged when blank or masked', async () => {
+        repo.find.mockResolvedValue([{key: 'titak_api_key', value: 'secret-1234'}]);
+        await service.upsertIntegrations([{key: 'titak_api_key', value: '*******1234'}]);
+        await service.upsertIntegrations([{key: 'titak_api_key', value: '   '}]);
+        expect(repo.save).not.toHaveBeenCalled();
     });
 });

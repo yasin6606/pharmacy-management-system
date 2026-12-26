@@ -276,7 +276,7 @@ Login, Setup, Dashboard, Drugs, Batches, Sales desk, Records, Credits, Customers
 | Settings / IntegrationSetting | key-value | Config & secrets |
 
 **Money:** whole IRR; UI formats only.  
-**Schema:** `TYPEORM_SYNCHRONIZE=false` in Compose; migration `BaselinePharmacyOps` for additive ops tables.
+**Schema:** `TYPEORM_SYNCHRONIZE=false` in Compose; the backend applies migrations at startup.
 
 ---
 
@@ -391,7 +391,7 @@ cd infrastructure && cp .env.example .env
 docker compose up --build -d
 ```
 
-Migrations: `backend/src/migrations/` — run with CLI DataSource after bootstrap.
+Migrations: `backend/src/migrations/` — applied at backend startup, or by hand with the CLI DataSource.
 
 Oracle Cloud ARM: `infrastructure/deploy/oracle-cloud.md`.
 
@@ -460,7 +460,7 @@ Prefix: `/api/v1`. Success: `{ success: true, data }`.
 | `JWT_EXPIRES_IN` | Backend | no | Default **`8h`** |
 | `DATABASE_URL` | Backend | yes | Connection string |
 | `REDIS_URL` | Backend | no | Rate limits |
-| `TYPEORM_SYNCHRONIZE` | Backend | no | Bootstrap only |
+| `TYPEORM_SYNCHRONIZE` | Backend | no | Development only |
 | `TITAK_API_KEY` | Backend | no | Fallback |
 | `LOG_LEVEL` | Backend | no | Log verbosity |
 | `LOG_TO_FILES` | Backend | no | File transports |
@@ -475,7 +475,7 @@ Prefix: `/api/v1`. Success: `{ success: true, data }`.
 ### First boot checklist
 
 1. Strong secrets in `.env` + `CORS_ORIGIN`  
-2. Schema strategy (sync once **or** migrations)  
+2. Schema: migrations run at backend startup  
 3. `docker compose up --build -d`  
 4. `/health` OK  
 5. Setup manager → branch → drugs/batches  

@@ -43,11 +43,13 @@ First visit → **Setup** page → create manager → login.
 
 ### Schema strategy
 
-1. **Bootstrap:** `TYPEORM_SYNCHRONIZE=true` once to create base tables, **or** run TypeORM migrations from `backend/src/migrations/`.
-2. **Steady state:** `TYPEORM_SYNCHRONIZE=false` and apply `BaselinePharmacyOps` (and future migrations).
+With `TYPEORM_SYNCHRONIZE=false` (the default) the backend applies pending migrations from
+`backend/src/migrations/` at startup. They create the schema on an empty database and upgrade
+existing installs, including ones first created with `TYPEORM_SYNCHRONIZE=true`.
+Back up the database before upgrading.
 
 ```bash
-# example (DATABASE_URL must reach Postgres)
+# optional: run them by hand (DATABASE_URL must reach Postgres)
 cd ../backend
 npm install
 npm run migration:run
@@ -88,6 +90,7 @@ Scripts:
 ```bash
 docker compose ps
 docker compose up -d --build backend frontend
+docker compose restart nginx # pick up the new container addresses
 docker compose down          # keep volumes
 docker compose down -v       # wipe DB + Redis data
 ```
@@ -107,6 +110,7 @@ services:
 
 ```bash
 docker compose up -d --scale backend=2
+docker compose restart nginx
 ```
 
 Redis keeps rate-limit counters consistent across replicas. (POS in-memory sessions are **not** shared across replicas yet.)

@@ -22,6 +22,7 @@ import {CashShift} from '../../modules/shifts/entities/CashShift';
 import {AuditLog} from '../../modules/audit/entities/AuditLog';
 import {DrugInteraction} from '../../modules/clinical/entities/DrugInteraction';
 import {NotificationOutbox} from '../../modules/notifications/entities/NotificationOutbox';
+import {migrations} from '../../migrations';
 
 const shouldSynchronize =
     env.TYPEORM_SYNCHRONIZE === 'true' ||
@@ -58,6 +59,30 @@ export const AppDataSource = new DataSource({
         DrugInteraction,
         NotificationOutbox,
     ],
-    migrations: [__dirname + '/../../migrations/*.{ts,js}'],
+    migrations,
     subscribers: [],
 });
+
+/** Arbitrary constant shared by all replicas */
+const MIGRATION_LOCK_ID = 7203301;
+
+/**
+ * Apply pending migrations at startup, unless `synchronize` manages the schema.
+ * The advisory lock makes replicas that start together take turns.
+ */
+export async function runPendingMigrations(): Promise<string[]> {
+    if (shouldSynchronize) return [];
+
+    const lockRunner = AppDataSource.createQueryRunner();
+    try {
+        await lockRunner.query('SELECT pg_advisory_lock($1)', [MIGRATION_LOCK_ID]);
+        try {
+            const applied = await AppDataSource.runMigrations();
+            return applied.map((m) => m.name);
+        } finally {
+            await lockRunner.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK_ID]);
+        }
+    } finally {
+        await lockRunner.release();
+    }
+}

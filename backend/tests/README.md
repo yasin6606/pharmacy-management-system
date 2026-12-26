@@ -19,11 +19,13 @@ npm test
 | `auth.dto.test.ts` | login Zod schema |
 | `branches.service.test.ts` | BranchesService |
 | `employees.service.test.ts` | EmployeesService |
+| `env.test.ts` | Database URL credentials |
 | `errorHandler.test.ts` | Global Express error handler |
 | `inventory.expiring.test.ts` | getExpiringBatches |
 | `inventory.transfer.test.ts` | transferStock |
 | `jwt.test.ts` | sign/verify typed `JwtPayload` |
 | `loss-reports.service.test.ts` | Loss report review workflow |
+| `pos.controller.test.ts` | POS confirm validation, unique references |
 | `pagination.test.ts` | paginate / toPaginatedResult helpers |
 | `rateLimit.test.ts` | Rate limit store + middleware |
 | `rbac.middleware.test.ts` | requireRole |

@@ -1,14 +1,19 @@
 'use client';
 
 import {useCallback, useEffect, useState} from 'react';
+import {useTranslations} from 'next-intl';
 import {useApi} from '@/hooks/useAPI';
 import {Button} from '@/components/ui/Button';
 import {Input} from '@/components/ui/Input';
 import {Card} from '@/components/ui/Card';
-import {formatIRR} from '@/lib/currency';
+import {useRole} from '@/hooks/useRole';
+import {formatIRR, parseIRR} from '@/lib/currency';
 
 export default function OperationsPage() {
+    const t = useTranslations('operations');
     const {get, post} = useApi();
+    const {isManager, isAccountant} = useRole();
+    const canViewAudit = isManager || isAccountant;
     const [shift, setShift] = useState<any>(null);
     const [alerts, setAlerts] = useState<any>(null);
     const [reorder, setReorder] = useState<any[]>([]);
@@ -16,6 +21,7 @@ export default function OperationsPage() {
     const [barcodeResult, setBarcodeResult] = useState<any>(null);
     const [closingCash, setClosingCash] = useState('');
     const [openingFloat, setOpeningFloat] = useState('0');
+    const [cashError, setCashError] = useState('');
     const [audit, setAudit] = useState<any[]>([]);
     const [backup, setBackup] = useState<any>(null);
 
@@ -26,24 +32,32 @@ export default function OperationsPage() {
         setAlerts(a);
         const r = await get<any>('/ops/reorder-suggestions');
         setReorder(Array.isArray(r) ? r : r?.items || []);
-        const ad = await get<any>('/ops/audit?limit=20');
-        setAudit(ad?.items || []);
-    }, [get]);
+        if (canViewAudit) {
+            const ad = await get<any>('/ops/audit?limit=20');
+            setAudit(ad?.items || []);
+        }
+    }, [get, canViewAudit]);
 
     useEffect(() => {
         refresh();
     }, [refresh]);
 
     const openShift = async () => {
-        await post('/ops/shifts/open', {openingFloat: Number(openingFloat) || 0});
+        const amount = parseIRR(openingFloat);
+        setCashError(amount === null ? t('invalidAmount') : '');
+        if (amount === null) return;
+        if ((await post('/ops/shifts/open', {openingFloat: amount})) === undefined) return;
         await refresh();
     };
 
     const closeShift = async () => {
         if (!shift?.id) return;
-        await post(`/ops/shifts/${shift.id}/close`, {
-            closingCashCounted: Number(closingCash) || 0,
-        });
+        const amount = parseIRR(closingCash);
+        setCashError(amount === null ? t('invalidAmount') : '');
+        if (amount === null) return;
+        const closed = await post(`/ops/shifts/${shift.id}/close`, {closingCashCounted: amount});
+        if (closed === undefined) return;
+        setClosingCash('');
         await refresh();
     };
 
@@ -59,44 +73,46 @@ export default function OperationsPage() {
 
     return (
         <div className="p-4 sm:p-6 space-y-4">
-            <h1 className="page-title text-xl">Operations</h1>
+            <h1 className="page-title text-xl">{t('title')}</h1>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <Card className="p-4 space-y-3">
-                    <h2 className="font-semibold">Cash shift</h2>
+                    <h2 className="font-semibold">{t('cashShift')}</h2>
                     {shift ? (
                         <div className="text-sm space-y-1">
-                            <p>Status: <b>{shift.status}</b></p>
-                            <p>Opened: {new Date(shift.openedAt).toLocaleString()}</p>
-                            <p>Opening float: {formatIRR(shift.openingFloat)}</p>
+                            <p>{t('status')}: <b>{shift.status}</b></p>
+                            <p>{t('opened')}: {new Date(shift.openedAt).toLocaleString()}</p>
+                            <p>{t('openingFloat')}: {formatIRR(shift.openingFloat)}</p>
                             <Input
-                                placeholder="Closing cash counted (IRR)"
+                                placeholder={t('closingCashCounted')}
+                                error={cashError}
                                 value={closingCash}
                                 onChange={(e) => setClosingCash(e.target.value)}
                             />
-                            <Button onClick={closeShift}>Close shift</Button>
+                            <Button onClick={closeShift}>{t('closeShift')}</Button>
                         </div>
                     ) : (
                         <div className="space-y-2">
                             <Input
-                                placeholder="Opening float (IRR)"
+                                placeholder={t('openingFloatPlaceholder')}
+                                error={cashError}
                                 value={openingFloat}
                                 onChange={(e) => setOpeningFloat(e.target.value)}
                             />
-                            <Button onClick={openShift}>Open shift</Button>
+                            <Button onClick={openShift}>{t('openShift')}</Button>
                         </div>
                     )}
                 </Card>
 
                 <Card className="p-4 space-y-3">
-                    <h2 className="font-semibold">Barcode lookup</h2>
+                    <h2 className="font-semibold">{t('barcodeLookup')}</h2>
                     <div className="flex gap-2">
                         <Input
-                            placeholder="Scan or type barcode"
+                            placeholder={t('barcodePlaceholder')}
                             value={barcode}
                             onChange={(e) => setBarcode(e.target.value)}
                         />
-                        <Button onClick={lookupBarcode}>Lookup</Button>
+                        <Button onClick={lookupBarcode}>{t('lookup')}</Button>
                     </div>
                     {barcodeResult && (
                         <pre className="text-xs overflow-auto max-h-40 bg-black/5 dark:bg-white/5 p-2 rounded">
@@ -106,52 +122,56 @@ export default function OperationsPage() {
                 </Card>
 
                 <Card className="p-4 space-y-2">
-                    <h2 className="font-semibold">Stock alerts</h2>
+                    <h2 className="font-semibold">{t('stockAlerts')}</h2>
                     <p className="text-xs text-muted-foreground">
-                        Low stock: {alerts?.lowStock?.length ?? 0} · Near expiry:{' '}
+                        {t('lowStock')}: {alerts?.lowStock?.length ?? 0} · {t('nearExpiry')}:{' '}
                         {alerts?.nearExpiry?.length ?? 0}
                     </p>
                     <ul className="text-sm max-h-40 overflow-auto space-y-1">
                         {(alerts?.lowStock || []).slice(0, 8).map((x: any) => (
                             <li key={x.batchId}>
-                                {x.drugName}: {x.count} (min {x.minStockLevel})
+                                {x.drugName}: {x.count} (≥ {x.minStockLevel})
                             </li>
                         ))}
                     </ul>
                 </Card>
 
                 <Card className="p-4 space-y-2">
-                    <h2 className="font-semibold">Reorder suggestions</h2>
+                    <h2 className="font-semibold">{t('reorderSuggestions')}</h2>
                     <ul className="text-sm max-h-40 overflow-auto space-y-1">
                         {reorder.slice(0, 10).map((x: any) => (
                             <li key={x.drugId}>
-                                {x.name}: on hand {x.onHand}, order ~{x.suggestedOrderQty}
+                                {x.name}: {t('onHand')} {x.onHand}, {t('orderApprox')} {x.suggestedOrderQty}
                             </li>
                         ))}
-                        {reorder.length === 0 && <li>No suggestions</li>}
+                        {reorder.length === 0 && <li>{t('noSuggestions')}</li>}
                     </ul>
                 </Card>
 
-                <Card className="p-4 space-y-2 lg:col-span-2">
-                    <div className="flex items-center justify-between">
-                        <h2 className="font-semibold">Audit log (recent)</h2>
-                        <Button variant="outline" size="sm" onClick={loadBackup}>
-                            Backup info
-                        </Button>
-                    </div>
-                    <ul className="text-xs max-h-48 overflow-auto space-y-1 font-mono">
-                        {audit.map((a: any) => (
-                            <li key={a.id}>
-                                {a.createdAt} · {a.action} · {a.entityType}/{a.entityId}
-                            </li>
-                        ))}
-                    </ul>
-                    {backup && (
-                        <pre className="text-xs bg-black/5 dark:bg-white/5 p-2 rounded overflow-auto">
-                            {JSON.stringify(backup, null, 2)}
-                        </pre>
-                    )}
-                </Card>
+                {canViewAudit && (
+                    <Card className="p-4 space-y-2 lg:col-span-2">
+                        <div className="flex items-center justify-between">
+                            <h2 className="font-semibold">{t('auditLog')}</h2>
+                            {isManager && (
+                                <Button variant="outline" size="sm" onClick={loadBackup}>
+                                    {t('backupInfo')}
+                                </Button>
+                            )}
+                        </div>
+                        <ul className="text-xs max-h-48 overflow-auto space-y-1 font-mono">
+                            {audit.map((a: any) => (
+                                <li key={a.id}>
+                                    {a.createdAt} · {a.action} · {a.entityType}/{a.entityId}
+                                </li>
+                            ))}
+                        </ul>
+                        {backup && (
+                            <pre className="text-xs bg-black/5 dark:bg-white/5 p-2 rounded overflow-auto">
+                                {JSON.stringify(backup, null, 2)}
+                            </pre>
+                        )}
+                    </Card>
+                )}
             </div>
         </div>
     );

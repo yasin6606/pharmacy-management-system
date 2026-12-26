@@ -46,6 +46,12 @@ export default function InventoryPage() {
                 params: {page: currentPage, limit, search: q || undefined},
             });
 
+            // The last row of the last page was deleted: step back instead of showing "no drugs"
+            if (data && data.items.length === 0 && currentPage > 1) {
+                await fetchDrugs(currentPage - 1, q);
+                return;
+            }
+
             if (data) {
                 setDrugs(data.items || []);
                 setPage(data.page);

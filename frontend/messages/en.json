@@ -36,7 +36,8 @@
     "refresh": "Refresh",
     "lookup": "Lookup",
     "open": "Open",
-    "closed": "Closed"
+    "closed": "Closed",
+    "serverUnreachable": "The server could not be reached. You are still signed in."
   },
   "auth": {
     "login": "Login",
@@ -48,7 +49,9 @@
     "forgotPassword": "Forgot password?",
     "setup": "Initial Setup",
     "createManager": "Create Manager Account",
-    "fullName": "Full Name"
+    "fullName": "Full Name",
+    "passwordRequired": "Password is required",
+    "setupDescription": "Create the first manager account"
   },
   "navigation": {
     "credits": "Credits",
@@ -207,7 +210,14 @@
       "salamat": "Salamat",
       "mosalah": "Mosalah",
       "other": "Other"
-    }
+    },
+    "patientNumber": "Patient {number}",
+    "posConfirmFailed": "The payment could not be confirmed. Check the terminal, then try again.",
+    "posCancelApproved": "Cancel card payment",
+    "posRefundWarning": "The card has already been charged. Refund it on the terminal first.",
+    "posRefunded": "Refunded, unlock basket",
+    "posAmountMismatch": "The total no longer matches the amount charged. Refund the card and charge it again.",
+    "pricingUnavailable": "Fee and insurance settings could not be loaded."
   },
   "credits": {
     "title": "Credit Sales",
@@ -256,7 +266,7 @@
     "email": "Email",
     "invalidEmail": "Invalid email address",
     "password": "Password",
-    "passwordMinLength": "Password must be at least 6 characters",
+    "passwordMinLength": "Password must be at least 8 characters and include a letter and a number",
     "newPasswordOptional": "New password (leave blank to keep unchanged)",
     "role": "Role",
     "roles": {
@@ -346,7 +356,8 @@
     "orderApprox": "order ~",
     "noSuggestions": "No suggestions",
     "auditLog": "Audit log (recent)",
-    "backupInfo": "Backup info"
+    "backupInfo": "Backup info",
+    "invalidAmount": "Enter a whole amount in rials"
   },
   "roles": {
     "junior": "Junior Employee",
@@ -398,6 +409,7 @@
       "insurance_salamat_api_key": "Salamat API key",
       "insurance_mosalah_api_key": "Mosalah (Armed Forces) API key",
       "insurance_default_coverage_percent": "Default insurer coverage % (0–100)"
-    }
+    },
+    "passwordMismatch": "Passwords do not match"
   }
 }

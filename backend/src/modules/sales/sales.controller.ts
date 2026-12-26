@@ -63,7 +63,7 @@ export class SalesController {
 
     markBasketPaid = asyncHandler(async (req: Request, res: Response) => {
         const {basketId} = req.params;
-        await this.salesService.markBasketAsPaid(basketId, req.user.branchId || '');
-        res.json({success: true, message: 'Credit marked as paid'});
+        const data = await this.salesService.markBasketAsPaid(basketId);
+        res.json({success: true, data, message: 'Credit marked as paid'});
     });
 }

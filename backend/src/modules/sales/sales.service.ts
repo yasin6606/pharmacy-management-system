@@ -10,25 +10,14 @@ import {v4 as uuidv4} from 'uuid';
 import {paginate} from '../../core/utils/pagination';
 import {Branch} from '../branches/entities/Branch';
 import {SettingsService} from '../settings/settings.service';
+import {positiveInt, requireId} from '../inventory/validators';
+import {dayBounds} from './dayBounds';
 
-function dayBounds(startDate?: string, endDate?: string): {from?: Date; to?: Date} {
-    const out: {from?: Date; to?: Date} = {};
-    if (startDate) {
-        const d = new Date(startDate);
-        if (!Number.isNaN(d.getTime())) {
-            d.setHours(0, 0, 0, 0);
-            out.from = d;
-        }
-    }
-    if (endDate) {
-        const d = new Date(endDate);
-        if (!Number.isNaN(d.getTime())) {
-            d.setHours(23, 59, 59, 999);
-            out.to = d;
-        }
-    }
-    return out;
-}
+const PAYMENT_METHODS = ['cash', 'transfer', 'pos', 'credit'];
+const INSURANCE_PROVIDERS = ['none', 'tamin', 'salamat', 'mosalah', 'other'];
+
+/** Employee columns safe to return with a sale (never the password hash). */
+const EMPLOYEE_COLUMNS = ['employee.id', 'employee.fullName', 'employee.role'];
 
 export type SalePaymentInput = {
     method: 'cash' | 'transfer' | 'pos' | 'credit';
@@ -54,18 +43,36 @@ export class SalesService {
         payment: SalePaymentInput = {method: 'cash'}
     ) {
         if (!branchId) throw new AppError('No branch assigned', 400);
-        if (!items?.length) throw new AppError('Sale must contain at least one item', 400);
+        if (!Array.isArray(items) || !items.length) {
+            throw new AppError('Sale must contain at least one item', 400);
+        }
+        const lines = items.map((item) => ({
+            drugBatchId: requireId(item?.drugBatchId, 'drugBatchId'),
+            quantity: positiveInt(item.quantity, 'Quantity'),
+            prescriptionRef: item.prescriptionRef,
+        }));
+
+        const paymentMethod = payment.method ?? 'cash';
+        if (!PAYMENT_METHODS.includes(paymentMethod)) {
+            throw new AppError('Unknown payment method', 400);
+        }
 
         const insuranceProvider: InsuranceProvider =
             payment.insuranceProvider && payment.insuranceProvider !== 'none'
                 ? payment.insuranceProvider
                 : 'none';
+        if (!INSURANCE_PROVIDERS.includes(insuranceProvider)) {
+            throw new AppError('Unknown insurance provider', 400);
+        }
 
-        if (insuranceProvider !== 'none' && !payment.insuranceMemberId?.trim()) {
+        const insuranceMemberId = String(payment.insuranceMemberId ?? '').trim();
+        const posReference = String(payment.posReference ?? '').trim();
+
+        if (insuranceProvider !== 'none' && !insuranceMemberId) {
             throw new AppError('Insurance member ID is required when applying insurance', 400);
         }
 
-        if (payment.method === 'pos' && !payment.posReference?.trim()) {
+        if (paymentMethod === 'pos' && !posReference) {
             throw new AppError('POS reference is required for card payments', 400);
         }
 
@@ -92,18 +99,21 @@ export class SalesService {
             let basketInsuranceCoverage = 0;
             let basketPatientShare = 0;
 
-            for (const item of items) {
-                if (item.quantity <= 0) {
-                    throw new AppError('Quantity must be positive', 400);
-                }
-
-                const batch = await manager.findOne(DrugBatch, {
-                    where: {id: item.drugBatchId},
+            // Lock every batch up front in one global order so that baskets sharing
+            // the same batches cannot deadlock each other.
+            const batches = new Map<string, DrugBatch>();
+            for (const id of [...new Set(lines.map((l) => l.drugBatchId))].sort()) {
+                const locked = await manager.findOne(DrugBatch, {
+                    where: {id},
                     select: ['id', 'count', 'branchId', 'drugId', 'sellingPrice', 'isOffer'],
                     lock: {mode: 'pessimistic_write'},
                 });
+                if (!locked) throw new AppError(`Batch ${id} not found`, 404);
+                batches.set(id, locked);
+            }
 
-                if (!batch) throw new AppError(`Batch ${item.drugBatchId} not found`, 404);
+            for (const item of lines) {
+                const batch = batches.get(item.drugBatchId)!;
                 if (batch.count < item.quantity) {
                     throw new AppError(
                         `Insufficient stock for batch ${item.drugBatchId}. Requested: ${item.quantity}, available: ${batch.count}`,
@@ -120,6 +130,8 @@ export class SalesService {
                 });
 
                 await manager.decrement(DrugBatch, {id: item.drugBatchId}, 'count', item.quantity);
+                // Keep the in-memory row current: a batch may appear on several lines
+                batch.count -= item.quantity;
 
                 const unitPrice = Math.round(Number(batch.sellingPrice ?? 0));
                 const lineTotal = unitPrice * item.quantity;
@@ -145,14 +157,14 @@ export class SalesService {
                     prescriptionRef: item.prescriptionRef ?? null,
                     basketId,
                     franchiseFee: 0,
-                    paymentMethod: payment.method,
+                    paymentMethod,
                     customerName: payment.customerName || null,
                     customerFamily: payment.customerFamily || null,
                     customerPhone: payment.customerPhone || null,
-                    posReference: payment.posReference || null,
-                    isPaid: payment.method !== 'credit',
+                    posReference: posReference || null,
+                    isPaid: paymentMethod !== 'credit',
                     insuranceProvider: eligible ? insuranceProvider : 'none',
-                    insuranceMemberId: eligible ? payment.insuranceMemberId!.trim() : null,
+                    insuranceMemberId: eligible ? insuranceMemberId : null,
                     insuranceCoverageAmount,
                     patientShareAmount,
                 });
@@ -246,11 +258,12 @@ export class SalesService {
             .createQueryBuilder('sale')
             .leftJoinAndSelect('sale.drugBatch', 'batch')
             .leftJoinAndSelect('batch.drug', 'drug')
-            .leftJoinAndSelect('sale.employee', 'employee')
+            .leftJoin('sale.employee', 'employee')
+            .addSelect(EMPLOYEE_COLUMNS)
             .leftJoinAndSelect('sale.branch', 'branch');
 
         this.applySaleFilters(query, filters);
-        return query.orderBy('sale.soldDate', 'DESC').getMany();
+        return query.orderBy('sale.soldDate', 'DESC').addOrderBy('sale.id', 'ASC').getMany();
     }
 
     async getSalesPaginated(
@@ -268,12 +281,13 @@ export class SalesService {
             .createQueryBuilder('sale')
             .leftJoinAndSelect('sale.drugBatch', 'batch')
             .leftJoinAndSelect('batch.drug', 'drug')
-            .leftJoinAndSelect('sale.employee', 'employee')
+            .leftJoin('sale.employee', 'employee')
+            .addSelect(EMPLOYEE_COLUMNS)
             .leftJoinAndSelect('sale.branch', 'branch');
 
         this.applySaleFilters(query, filters);
 
-        return paginate(query.orderBy('sale.soldDate', 'DESC'), {
+        return paginate(query.orderBy('sale.soldDate', 'DESC').addOrderBy('sale.id', 'ASC'), {
             page: pagination.page || 1,
             limit: pagination.limit || 10,
         });
@@ -300,17 +314,19 @@ export class SalesService {
         };
     }
 
-    async markBasketAsPaid(basketId: string, branchId: string) {
+    /** Managers and accountants settle credits for every branch, so this is not branch-scoped. */
+    async markBasketAsPaid(basketId: string) {
+        const id = requireId(basketId, 'basketId');
         return AppDataSource.transaction(async (manager) => {
             const result = await manager.update(
                 SaleTransaction,
-                {basketId, branchId},
+                {basketId: id, paymentMethod: 'credit', isPaid: false},
                 {isPaid: true}
             );
             if (result.affected === 0) {
                 throw new AppError('No matching credit sales found', 404);
             }
-            return true;
+            return {basketId: id, isPaid: true};
         });
     }
 }
