@@ -1,0 +1,70 @@
+# Azure stack for a 1 GB VM (Standard_B2ats_v2). Set up by infrastructure/azure/deploy.sh.
+#
+# Differences from ../docker-compose.yaml:
+# • Images come from GitHub Container Registry; a 1 GB VM cannot build the frontend.
+# • PostgreSQL is Azure's managed server, reached over verified TLS.
+# • Caddy replaces Nginx and gets the HTTPS certificate by itself.
+# • No Redis: one backend replica keeps the rate-limit counters in memory.
+
+name: pharmacy
+
+x-service: &service
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+services:
+  backend:
+    <<: *service
+    image: ${IMAGE_PREFIX:?}-backend:${IMAGE_TAG:-latest}
+    environment:
+      NODE_ENV: production
+      PORT: "3001"
+      NODE_OPTIONS: --max-old-space-size=256
+      DATABASE_URL: postgresql://${DATABASE_HOST:?}:5432/${DATABASE_NAME:?}?sslmode=verify-full
+      DATABASE_USERNAME: ${DATABASE_USERNAME:?}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?}
+      JWT_SECRET: ${JWT_SECRET:?}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-8h}
+      TITAK_API_KEY: ${TITAK_API_KEY:-}
+      TYPEORM_SYNCHRONIZE: "false"
+      CORS_ORIGIN: https://${SITE_ADDRESS:?}
+    mem_limit: 384m
+    memswap_limit: 768m
+
+  frontend:
+    <<: *service
+    image: ${IMAGE_PREFIX:?}-frontend:${IMAGE_TAG:-latest}
+    # Started without npm, which would hold memory of its own
+    command: ["node", "node_modules/next/dist/bin/next", "start"]
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=256
+    mem_limit: 384m
+    memswap_limit: 768m
+
+  caddy:
+    <<: *service
+    image: caddy:2-alpine
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+    mem_limit: 128m
+
+volumes:
+  caddy_data:
+  caddy_config:

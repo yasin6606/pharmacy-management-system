@@ -72,6 +72,15 @@ Each API error includes `requestId`; the same id is on response header `x-reques
 
 See [docs/ERROR_HANDLING_AND_LOGGING.md](../docs/ERROR_HANDLING_AND_LOGGING.md).
 
+## Free cloud deploy (Azure for Students)
+
+A 1 GB VM with managed PostgreSQL and automatic HTTPS, created by one script:
+
+→ **[deploy/azure.md](./deploy/azure.md)**
+
+The files are in `azure/`. That stack uses Caddy instead of Nginx, so make route and header changes in both
+`nginx.conf` and `azure/Caddyfile`.
+
 ## Free cloud deploy (Oracle Always Free)
 
 Full walkthrough for Ampere A1 (ARM, 2 OCPU / 12 GB):

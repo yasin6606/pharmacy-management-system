@@ -212,6 +212,7 @@ Full write-up: **[docs/SECURITY.md](./docs/SECURITY.md)**.
 | [docs/ERROR_HANDLING_AND_LOGGING.md](./docs/ERROR_HANDLING_AND_LOGGING.md) | Errors, request IDs, logging |
 | [docs/NEW_FEATURES_2026-08.md](./docs/NEW_FEATURES_2026-08.md) | Gap features + security notes |
 | [infrastructure/README.md](./infrastructure/README.md) | Compose architecture |
+| [infrastructure/deploy/azure.md](./infrastructure/deploy/azure.md) | Free Azure for Students deploy |
 | [infrastructure/deploy/oracle-cloud.md](./infrastructure/deploy/oracle-cloud.md) | Free ARM deploy |
 | [backend/src/migrations/README.md](./backend/src/migrations/README.md) | Schema migrations policy |
 | [backend/tests/README.md](./backend/tests/README.md) | Test suites |
